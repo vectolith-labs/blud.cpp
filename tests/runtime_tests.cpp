@@ -1,5 +1,6 @@
 #include <blud/blud.hpp>
 #include <cassert>
+#include <filesystem>
 #include <memory>
 #include <string>
 class FakeProvider final : public blud::ModelProvider {
@@ -88,5 +89,39 @@ int main() {
     assert(cancelled.is_cancelled());
     auto cancelled_result = agent.run("session-2", "stop", cancelled);
     assert(!cancelled_result && cancelled_result.error().code == "cancelled");
+    const auto store_root = std::filesystem::temp_directory_path() / "blud-cpp-durable-tests";
+    std::filesystem::remove_all(store_root);
+    {
+        blud::FileMemoryStore durable_memory(store_root / "memory");
+        blud::Message persisted{blud::MessageRole::assistant, "saved across restart", "assistant", "",
+                                {{"call-1", "echo", "{\\"ok\\":true}"}}};
+        assert(durable_memory.append("session/with:unsafe-id", persisted));
+    }
+    {
+        blud::FileMemoryStore durable_memory(store_root / "memory");
+        auto restored = durable_memory.load("session/with:unsafe-id");
+        assert(restored && restored.value().size() == 1);
+        assert(restored.value()[0].content == "saved across restart");
+        assert(restored.value()[0].tool_calls.size() == 1);
+        assert(durable_memory.clear("session/with:unsafe-id"));
+        auto cleared = durable_memory.load("session/with:unsafe-id");
+        assert(cleared && cleared.value().empty());
+    }
+    {
+        blud::FileTaskStore durable_tasks(store_root / "tasks");
+        assert(durable_tasks.insert({"task/restart", "continue after restart"}));
+        assert(durable_tasks.transition("task/restart", blud::TaskState::queued, blud::TaskState::running));
+    }
+    {
+        blud::FileTaskStore durable_tasks(store_root / "tasks");
+        auto restored = durable_tasks.get("task/restart");
+        assert(restored && restored.value().state == blud::TaskState::running);
+        assert(durable_tasks.complete("task/restart", "finished"));
+        auto completed = durable_tasks.get("task/restart");
+        assert(completed && completed.value().state == blud::TaskState::succeeded);
+        assert(completed.value().output == "finished");
+        assert(!durable_tasks.transition("task/restart", blud::TaskState::succeeded, blud::TaskState::running));
+    }
+    std::filesystem::remove_all(store_root);
     return 0;
 }

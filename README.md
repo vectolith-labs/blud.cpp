@@ -1,53 +1,33 @@
 # blud.cpp
 
-**The native C++ agent runtime for BLUD.**
+Native C++20 agent runtime for BLUD.
 
-blud.cpp is a portable, modular C++20 runtime for model-driven agents. It owns runtime lifecycle and agent dispatch, structured model-provider requests, bounded agent turns, permission-gated tool execution, session-memory contracts, task-state management, task execution, and cooperative cancellation.
+Version 0.3.0 adds dependency-free durable local memory and task stores to the existing agent loop, permission-gated tool execution, task executor, runtime lifecycle, and cooperative cancellation.
 
-> **Status: 0.2.0 core runtime.** The native agent loop, runtime dispatcher, task executor, in-memory development stores, and cross-platform build are implemented and tested. Concrete model inference adapters, durable database adapters, network transports, and OS-level tool sandboxing remain separate integration work.
+## Build
 
-## Implemented
+Requires CMake 3.20+ and a C++20 compiler.
 
-- C++20 library with CMake build and install/export targets.
-- Runtime lifecycle with explicit agent attachment and turn dispatch.
-- Provider-neutral `ModelProvider` interface.
-- Bounded agent loop with structured tool-call dispatch.
-- Tool registry and explicit permission policy; approval-required tools are denied by the default policy.
-- Persisted conversation transcript contract, including structured assistant tool calls.
-- Thread-safe in-memory conversation store.
-- Task store contract, guarded task-state transitions, and synchronous task executor.
-- Cooperative cancellation checks between model and tool operations.
-- Provider, permission-policy, and tool exceptions converted to typed errors.
-- Ubuntu, macOS, and Windows CI build/test matrix.
-
-## Build, test and install
-
-Requirements: CMake 3.20+ and a C++20 compiler.
-
-```bash
+```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 cmake --install build --prefix install
 ```
 
-## Core usage
+## Durable stores
 
-Implement `blud::ModelProvider` for your inference engine, create a memory store, register tools, and supply an explicit permission policy. Construct an `blud::Agent`, attach it to `blud::Runtime`, start the runtime, and dispatch turns through `Runtime::run`. For queued work, use `TaskExecutor` with a `TaskStore`.
+Use FileMemoryStore and FileTaskStore to preserve conversations and task state across process restarts:
 
-See [runtime contracts](docs/runtime.md), [public headers](include/blud/), and [the quickstart executable](examples/quickstart.cpp).
+```cpp
+auto memory = std::make_shared<blud::FileMemoryStore>("data/memory");
+auto tasks = std::make_shared<blud::FileTaskStore>("data/tasks");
+```
 
-## Security boundaries
+The stores use versioned text records, encode identifiers before using them as filenames, validate records when reading, and replace files through a temporary file. They are thread-safe within one process only. Do not share a store directory between multiple processes; cross-process locking and fsync-level crash durability are not provided. Use a transactional database for multi-instance production deployments.
 
-The core does not parse arbitrary model text into executable tool calls. Providers must return structured `ToolCall` values. Tool arguments are untrusted and must be validated by each tool implementation. Tools requiring approval are denied unless an application-supplied policy authorizes them. Run untrusted tools in an OS-level sandbox outside this core library.
+## Runtime boundaries
 
-## Adapter status
+The core exposes a provider-neutral ModelProvider interface but does not yet include a concrete llama.cpp/GGUF or remote inference adapter. Network transports, streaming generation, PostgreSQL integration, and OS-level tool sandboxing are not implemented. Tool arguments remain untrusted input and must be validated by each tool. Approval-required tools are denied unless an application-supplied policy authorizes them.
 
-The in-memory stores are for development and tests only; they do not survive process restarts. Production deployments must provide persistent `MemoryStore` and `TaskStore` implementations. Local inference (including GGUF-compatible engines), remote model providers, PostgreSQL persistence, streaming APIs, platform bindings, and isolated tool execution are planned adapters, not included capabilities yet.
-
-## Design constraints
-
-- Keep the core dependency-light and embeddable.
-- Keep provider SDKs, database drivers, and platform APIs behind adapters.
-- Make task state transitions explicit and testable.
-- Never advertise an adapter as available until its implementation and tests exist.
+The project intentionally keeps provider SDKs, database drivers, and platform APIs behind adapters.

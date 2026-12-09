@@ -1,8 +1,8 @@
 cmake_minimum_required(VERSION 3.20)
-project(blud_cpp VERSION 0.2.0 DESCRIPTION "Native C++ agent runtime for BLUD" LANGUAGES CXX)
+project(blud_cpp VERSION 0.3.0 DESCRIPTION "Native C++ agent runtime for BLUD" LANGUAGES CXX)
 option(BLUD_BUILD_TESTS "Build blud.cpp tests" ON)
 option(BLUD_BUILD_EXAMPLES "Build blud.cpp examples" ON)
-add_library(blud src/runtime.cpp)
+add_library(blud src/runtime.cpp src/durable_store.cpp)
 add_library(blud::blud ALIAS blud)
 target_compile_features(blud PUBLIC cxx_std_20)
 target_include_directories(blud PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include> $<INSTALL_INTERFACE:include>)
@@ -19,11 +19,7 @@ if(BLUD_BUILD_TESTS)
  enable_testing()
  add_subdirectory(tests)
 endif()
-
 include(GNUInstallDirs)
-install(TARGETS blud EXPORT bludTargets
-    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
-    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
-    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(TARGETS blud EXPORT bludTargets ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 install(EXPORT bludTargets NAMESPACE blud:: DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/blud)

@@ -1,6 +1,7 @@
 #pragma once
 #include "blud/agent.hpp"
 #include "blud/cancellation.hpp"
+#include "blud/durable_store.hpp"
 #include "blud/memory.hpp"
 #include "blud/provider.hpp"
 #include "blud/result.hpp"

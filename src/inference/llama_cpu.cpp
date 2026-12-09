@@ -115,7 +115,7 @@ Result<std::vector<float>> LlamaCpuProvider::project(const std::vector<float>& w
 }
 Result<std::vector<float>> LlamaCpuProvider::forward(std::int32_t token,std::size_t position,
  std::vector<LayerCache>& cache) const {
- const auto dim=config_.embedding_length,head_dim=dim/config_.attention_head_count;
+ const auto dim=config_.embedding_length,head_dim=dim/config_.attention_head_count,ff=config_.feed_forward_length;
  const auto kv_heads=config_.attention_head_count_kv,kv_dim=head_dim*kv_heads;
  if(token<0||static_cast<std::size_t>(token)>=config_.vocabulary_size||position>=config_.context_length||cache.size()!=layers_.size())
   return Result<std::vector<float>>::failure("inference_input","Token, position or cache is outside model limits");

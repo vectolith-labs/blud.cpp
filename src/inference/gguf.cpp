@@ -39,24 +39,6 @@ public:
 private:
  std::span<const std::byte> bytes_; std::size_t position_{0};
 };
-bool skip_value(Reader& r, GgufValueType type, unsigned depth=0) {
- if(depth>8) return false;
- switch(type) {
-  case GgufValueType::uint8: case GgufValueType::int8: case GgufValueType::boolean: return r.skip(1);
-  case GgufValueType::uint16: case GgufValueType::int16: return r.skip(2);
-  case GgufValueType::uint32: case GgufValueType::int32: case GgufValueType::float32: return r.skip(4);
-  case GgufValueType::uint64: case GgufValueType::int64: case GgufValueType::float64: return r.skip(8);
-  case GgufValueType::string: { std::string ignored; return r.read_string(ignored); }
-  case GgufValueType::array: {
-   std::uint32_t element_type{}; std::uint64_t count{};
-   if(!r.read(element_type)||element_type>12||!r.read(count)||count>100000000ULL) return false;
-   for(std::uint64_t i=0;i<count;++i)
-    if(!skip_value(r,static_cast<GgufValueType>(element_type),depth+1)) return false;
-   return true;
-  }
- }
- return false;
-}
 bool read_value(Reader& r,GgufValueType type,GgufValue& out) {
  std::uint8_t u8{}; std::int8_t i8{}; std::uint16_t u16{}; std::int16_t i16{};
  std::uint32_t u32{}; std::int32_t i32{}; std::uint64_t u64{}; std::int64_t i64{};
@@ -210,7 +192,8 @@ Result<std::vector<float>> GgufFile::tensor_f32(const std::string& name) const {
   case GgmlType::f32:
    std::memcpy(output.data(),p,count*sizeof(float)); break;
   case GgmlType::f16:
-   for(std::size_t i=0;i<count;++i) output[i]=read_half(p+i*2); break;
+   for(std::size_t i=0;i<count;++i) { output[i]=read_half(p+i*2); }
+   break;
   case GgmlType::q4_0:
   case GgmlType::q4_1:
   case GgmlType::q5_0:

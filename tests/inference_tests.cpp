@@ -27,7 +27,8 @@ void make_gguf(const std::filesystem::path& path) {
  put_string(out,"test.weight"); put<std::uint32_t>(out,1);
  put<std::uint64_t>(out,2); put<std::uint32_t>(out,0); put<std::uint64_t>(out,0);
  const auto position=static_cast<std::size_t>(out.tellp());
- for(std::size_t i=position;i<32;++i) out.put('\0');
+ const auto aligned=(position+31U)&~std::size_t{31U};
+ for(std::size_t i=position;i<aligned;++i) out.put('\0');
  put<float>(out,1.25f); put<float>(out,-2.5f);
 }
 }

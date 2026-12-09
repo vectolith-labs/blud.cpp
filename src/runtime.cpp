@@ -119,10 +119,10 @@ Result<AgentResponse> Agent::run(const std::string& session, const std::string& 
 
     auto loaded = memory_->load(session);
     if (!loaded) return Result<AgentResponse>::failure(loaded.error().code, loaded.error().message);
-    std::vector<Message> transcript{{MessageRole::system, config_.system_prompt, {}, {}}};
+    std::vector<Message> transcript{{MessageRole::system, config_.system_prompt, {}, {}, {}}};
     transcript.insert(transcript.end(), loaded.value().begin(), loaded.value().end());
 
-    Message user{MessageRole::user, input, {}, {}};
+    Message user{MessageRole::user, input, {}, {}, {}};
     auto stored = memory_->append(session, user);
     if (!stored) return Result<AgentResponse>::failure(stored.error().code, stored.error().message);
     transcript.push_back(user);
@@ -172,7 +172,7 @@ Result<AgentResponse> Agent::run(const std::string& session, const std::string& 
                 return Result<AgentResponse>::failure("tool_exception", "Tool threw a non-standard exception");
             }
             if (!executed) return Result<AgentResponse>::failure(executed.error().code, executed.error().message);
-            Message tool_result{MessageRole::tool, executed.value(), call.name, call.id};
+            Message tool_result{MessageRole::tool, executed.value(), call.name, call.id, {}};
             transcript.push_back(tool_result);
             auto saved = memory_->append(session, tool_result);
             if (!saved) return Result<AgentResponse>::failure(saved.error().code, saved.error().message);

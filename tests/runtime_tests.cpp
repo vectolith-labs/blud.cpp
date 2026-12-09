@@ -8,10 +8,11 @@ public:
     blud::Result<blud::GenerationResponse> generate(const blud::GenerationRequest&) override {
         ++calls;
         if (calls == 1 && use_tool)
-            return blud::Result<blud::GenerationResponse>::success({"", {{"call-1", "echo", "{\\"value\\":\\"hello\\"}"}}, false});
+            return blud::Result<blud::GenerationResponse>::success({"", {{"call-1", "echo", "hello"}}, false});
         return blud::Result<blud::GenerationResponse>::success({"completed", {}, true});
     }
-    int calls{0}; bool use_tool{false};
+    int calls{0};
+    bool use_tool{false};
 };
 class AllowTools final : public blud::ToolPermissionPolicy {
 public:
@@ -20,23 +21,33 @@ public:
 int main() {
     blud::Runtime runtime({.instance_name = "test", .max_agent_steps = 4});
     assert(runtime.state() == blud::RuntimeState::stopped);
-    assert(runtime.start()); assert(!runtime.start()); runtime.stop();
+    assert(runtime.start());
+    assert(!runtime.start());
+    runtime.stop();
     assert(runtime.state() == blud::RuntimeState::stopped);
-    const auto ok = blud::Result<int>::success(42); assert(ok && ok.value() == 42);
-    const auto err = blud::Result<int>::failure("test_error", "expected failure"); assert(!err && err.error().code == "test_error");
+
+    const auto ok = blud::Result<int>::success(42);
+    assert(ok && ok.value() == 42);
+    const auto err = blud::Result<int>::failure("test_error", "expected failure");
+    assert(!err && err.error().code == "test_error");
     assert(blud::Result<void>::success());
+
     auto provider = std::make_shared<FakeProvider>();
     auto memory = std::make_shared<blud::InMemoryStore>();
     auto tools = std::make_shared<blud::ToolRegistry>();
     auto policy = std::make_shared<AllowTools>();
-    assert(tools->add({"echo", "Echo input", false, [](const std::string& s) { return blud::Result<std::string>::success(s); }}));
+    assert(tools->add({"echo", "Echo input", false, [](const std::string& s) {
+        return blud::Result<std::string>::success(s);
+    }}));
     provider->use_tool = true;
     blud::Agent agent(provider, memory, tools, policy);
     auto response = agent.run("session-1", "hello");
     assert(response && response.value().text == "completed");
     assert(provider->calls == 2);
     auto history = memory->load("session-1");
-    assert(history && history.value().size() == 3);
+    assert(history && history.value().size() == 4);
+    assert(history.value()[1].tool_calls.size() == 1);
+
     blud::InMemoryTaskStore tasks;
     assert(tasks.insert({"task-1", "do work"}));
     assert(tasks.transition("task-1", blud::TaskState::queued, blud::TaskState::running));
@@ -44,5 +55,11 @@ int main() {
     auto task = tasks.get("task-1");
     assert(task && task.value().state == blud::TaskState::succeeded);
     assert(!tasks.transition("task-1", blud::TaskState::succeeded, blud::TaskState::running));
+
+    blud::CancellationToken cancelled;
+    cancelled.cancel();
+    assert(cancelled.is_cancelled());
+    auto cancelled_result = agent.run("session-2", "stop", cancelled);
+    assert(!cancelled_result && cancelled_result.error().code == "cancelled");
     return 0;
 }

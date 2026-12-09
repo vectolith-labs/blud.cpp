@@ -3,6 +3,7 @@
 #include "blud/tasks.hpp"
 #include "blud/task_executor.hpp"
 #include <utility>
+#include <exception>
 
 namespace blud {
 
@@ -128,7 +129,14 @@ Result<AgentResponse> Agent::run(const std::string& session, const std::string& 
 
     for (unsigned step = 0; step < config_.max_steps; ++step) {
         if (token.is_cancelled()) return Result<AgentResponse>::failure("cancelled", "Agent execution cancelled");
-        auto generated = provider_->generate({transcript, config_.max_tokens, config_.temperature});
+        auto generated = Result<GenerationResponse>::failure("provider_exception", "Provider did not return a response");
+        try {
+            generated = provider_->generate({transcript, config_.max_tokens, config_.temperature});
+        } catch (const std::exception& error) {
+            return Result<AgentResponse>::failure("provider_exception", error.what());
+        } catch (...) {
+            return Result<AgentResponse>::failure("provider_exception", "Provider threw a non-standard exception");
+        }
         if (token.is_cancelled()) return Result<AgentResponse>::failure("cancelled", "Agent execution cancelled");
         if (!generated) return Result<AgentResponse>::failure(generated.error().code, generated.error().message);
 
@@ -145,9 +153,24 @@ Result<AgentResponse> Agent::run(const std::string& session, const std::string& 
             if (token.is_cancelled()) return Result<AgentResponse>::failure("cancelled", "Agent execution cancelled");
             const auto* tool = tools_->find(call.name);
             if (!tool) return Result<AgentResponse>::failure("unknown_tool", "Unregistered tool: " + call.name);
-            if (!permissions_->authorize(*tool, call))
+            bool authorized = false;
+            try {
+                authorized = permissions_->authorize(*tool, call);
+            } catch (const std::exception& error) {
+                return Result<AgentResponse>::failure("permission_policy_exception", error.what());
+            } catch (...) {
+                return Result<AgentResponse>::failure("permission_policy_exception", "Permission policy threw a non-standard exception");
+            }
+            if (!authorized)
                 return Result<AgentResponse>::failure("permission_denied", "Tool not authorized: " + call.name);
-            auto executed = tool->execute(call.arguments);
+            auto executed = Result<std::string>::failure("tool_exception", "Tool did not return a result");
+            try {
+                executed = tool->execute(call.arguments);
+            } catch (const std::exception& error) {
+                return Result<AgentResponse>::failure("tool_exception", error.what());
+            } catch (...) {
+                return Result<AgentResponse>::failure("tool_exception", "Tool threw a non-standard exception");
+            }
             if (!executed) return Result<AgentResponse>::failure(executed.error().code, executed.error().message);
             Message tool_result{MessageRole::tool, executed.value(), call.name, call.id};
             transcript.push_back(tool_result);

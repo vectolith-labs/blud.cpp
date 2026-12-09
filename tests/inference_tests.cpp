@@ -1,6 +1,7 @@
 #include <blud/inference/gguf.hpp>
 #include <blud/inference/kernels.hpp>
 #include <blud/inference/tokenizer.hpp>
+#include <blud/inference/sampler.hpp>
 #include <array>
 #include <cassert>
 #include <cmath>
@@ -54,6 +55,14 @@ int main() {
  auto best=CpuKernels::argmax(std::array<float,3>{-1,4,2});
  assert(best && best.value()==1);
  assert(!CpuKernels::matmul(a,2,2,b,2));
+
+ blud::inference::Sampler greedy({.temperature=0.0f});
+ auto chosen=greedy.sample(std::array<float,4>{-1.0f,0.2f,4.0f,1.0f});
+ assert(chosen && chosen.value()==2);
+ blud::inference::Sampler topk({.temperature=1.0f,.top_k=1,.top_p=1.0f,.seed=7});
+ auto restricted=topk.sample(std::array<float,4>{-1.0f,0.2f,4.0f,1.0f});
+ assert(restricted && restricted.value()==2);
+ assert(!greedy.sample(std::array<float,0>{}));
 
  const auto file=std::filesystem::temp_directory_path()/"blud-inference-fixture.gguf";
  make_gguf(file);

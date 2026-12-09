@@ -14,3 +14,4 @@
 #include "blud/inference/gguf.hpp"
 #include "blud/inference/kernels.hpp"
 #include "blud/inference/tokenizer.hpp"
+#include "blud/inference/sampler.hpp"

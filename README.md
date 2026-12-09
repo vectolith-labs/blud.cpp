@@ -21,6 +21,7 @@ cmake --install build --prefix install
 - Scalar metadata and typed metadata arrays, including tokenizer vocabulary arrays.
 - Tensor bounds/alignment validation and supported tensor decoding: F32, F16, Q4_0, Q4_1, Q5_0, Q5_1 and Q8_0.
 - SentencePiece/llama vocabulary tokenizer with GGUF metadata loading, unigram Viterbi segmentation, byte-fallback support and decoding.
+- Token sampling with temperature, top-k, nucleus/top-p filtering, repeat penalty and seeded randomness.
 - Dependency-free CPU kernels: matrix multiplication, RMSNorm, softmax, SiLU, elementwise add/multiply, rotary position embedding and argmax.
 - Provider-neutral runtime interface remains independent of inference implementation.
 

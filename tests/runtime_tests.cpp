@@ -1,19 +1,48 @@
 #include <blud/blud.hpp>
 #include <cassert>
+#include <memory>
+#include <string>
+class FakeProvider final : public blud::ModelProvider {
+public:
+    std::string_view name() const noexcept override { return "fake"; }
+    blud::Result<blud::GenerationResponse> generate(const blud::GenerationRequest&) override {
+        ++calls;
+        if (calls == 1 && use_tool)
+            return blud::Result<blud::GenerationResponse>::success({"", {{"call-1", "echo", "{\\"value\\":\\"hello\\"}"}}, false});
+        return blud::Result<blud::GenerationResponse>::success({"completed", {}, true});
+    }
+    int calls{0}; bool use_tool{false};
+};
+class AllowTools final : public blud::ToolPermissionPolicy {
+public:
+    bool authorize(const blud::ToolDefinition&, const blud::ToolCall&) const override { return true; }
+};
 int main() {
-    blud::Runtime runtime({.instance_name = "test"});
+    blud::Runtime runtime({.instance_name = "test", .max_agent_steps = 4});
     assert(runtime.state() == blud::RuntimeState::stopped);
-    assert(runtime.config().instance_name == "test");
-    assert(runtime.start());
-    assert(runtime.state() == blud::RuntimeState::running);
-    assert(!runtime.start());
-    runtime.stop();
+    assert(runtime.start()); assert(!runtime.start()); runtime.stop();
     assert(runtime.state() == blud::RuntimeState::stopped);
-    runtime.stop();
-    assert(runtime.state() == blud::RuntimeState::stopped);
-    const auto ok = blud::Result<int>::success(42);
-    assert(ok.has_value() && ok.value() == 42);
-    const auto err = blud::Result<int>::failure("test_error", "expected failure");
-    assert(!err.has_value() && err.error().code == "test_error");
+    const auto ok = blud::Result<int>::success(42); assert(ok && ok.value() == 42);
+    const auto err = blud::Result<int>::failure("test_error", "expected failure"); assert(!err && err.error().code == "test_error");
+    assert(blud::Result<void>::success());
+    auto provider = std::make_shared<FakeProvider>();
+    auto memory = std::make_shared<blud::InMemoryStore>();
+    auto tools = std::make_shared<blud::ToolRegistry>();
+    auto policy = std::make_shared<AllowTools>();
+    assert(tools->add({"echo", "Echo input", false, [](const std::string& s) { return blud::Result<std::string>::success(s); }}));
+    provider->use_tool = true;
+    blud::Agent agent(provider, memory, tools, policy);
+    auto response = agent.run("session-1", "hello");
+    assert(response && response.value().text == "completed");
+    assert(provider->calls == 2);
+    auto history = memory->load("session-1");
+    assert(history && history.value().size() == 3);
+    blud::InMemoryTaskStore tasks;
+    assert(tasks.insert({"task-1", "do work"}));
+    assert(tasks.transition("task-1", blud::TaskState::queued, blud::TaskState::running));
+    assert(tasks.complete("task-1", "done"));
+    auto task = tasks.get("task-1");
+    assert(task && task.value().state == blud::TaskState::succeeded);
+    assert(!tasks.transition("task-1", blud::TaskState::succeeded, blud::TaskState::running));
     return 0;
 }

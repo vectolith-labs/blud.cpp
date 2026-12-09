@@ -1,13 +1,108 @@
 #include "blud/runtime.hpp"
+#include "blud/agent.hpp"
+#include "blud/tasks.hpp"
 #include <utility>
 namespace blud {
 Runtime::Runtime(RuntimeConfig config) : config_(std::move(config)) {}
 const RuntimeConfig& Runtime::config() const noexcept { return config_; }
 RuntimeState Runtime::state() const noexcept { return state_; }
-bool Runtime::start() noexcept {
-    if (state_ == RuntimeState::running) return false;
-    state_ = RuntimeState::running;
-    return true;
-}
+bool Runtime::start() noexcept { if (state_ == RuntimeState::running) return false; state_ = RuntimeState::running; return true; }
 void Runtime::stop() noexcept { state_ = RuntimeState::stopped; }
+
+Result<void> ToolRegistry::add(ToolDefinition tool) {
+    if (tool.name.empty()) return Result<void>::failure("invalid_tool", "Tool name cannot be empty");
+    if (!tool.execute) return Result<void>::failure("invalid_tool", "Tool executor is required");
+    if (tools_.contains(tool.name)) return Result<void>::failure("duplicate_tool", "Tool is already registered");
+    tools_.emplace(tool.name, std::move(tool)); return Result<void>::success();
+}
+const ToolDefinition* ToolRegistry::find(const std::string& name) const {
+    const auto it = tools_.find(name); return it == tools_.end() ? nullptr : &it->second;
+}
+Result<std::vector<Message>> InMemoryStore::load(const std::string& id) {
+    std::lock_guard lock(mutex_); const auto it = sessions_.find(id);
+    return Result<std::vector<Message>>::success(it == sessions_.end() ? std::vector<Message>{} : it->second);
+}
+Result<void> InMemoryStore::append(const std::string& id, const Message& message) {
+    if (id.empty()) return Result<void>::failure("invalid_session", "Session id cannot be empty");
+    std::lock_guard lock(mutex_); sessions_[id].push_back(message); return Result<void>::success();
+}
+Result<void> InMemoryStore::clear(const std::string& id) {
+    std::lock_guard lock(mutex_); sessions_.erase(id); return Result<void>::success();
+}
+Result<void> InMemoryTaskStore::insert(Task task) {
+    if (task.id.empty()) return Result<void>::failure("invalid_task", "Task id cannot be empty");
+    std::lock_guard lock(mutex_);
+    if (tasks_.contains(task.id)) return Result<void>::failure("duplicate_task", "Task already exists");
+    tasks_.emplace(task.id, std::move(task)); return Result<void>::success();
+}
+Result<Task> InMemoryTaskStore::get(const std::string& id) {
+    std::lock_guard lock(mutex_); const auto it = tasks_.find(id);
+    if (it == tasks_.end()) return Result<Task>::failure("task_not_found", "Task does not exist");
+    return Result<Task>::success(it->second);
+}
+Result<void> InMemoryTaskStore::transition(const std::string& id, TaskState expected, TaskState next) {
+    std::lock_guard lock(mutex_); const auto it = tasks_.find(id);
+    if (it == tasks_.end()) return Result<void>::failure("task_not_found", "Task does not exist");
+    if (it->second.state != expected) return Result<void>::failure("invalid_transition", "Unexpected task state");
+    if (expected == TaskState::succeeded || expected == TaskState::failed || expected == TaskState::cancelled)
+        return Result<void>::failure("terminal_task", "Terminal task cannot transition");
+    if (next == TaskState::queued) return Result<void>::failure("invalid_transition", "Cannot transition back to queued");
+    it->second.state = next; return Result<void>::success();
+}
+Result<void> InMemoryTaskStore::complete(const std::string& id, std::string output) {
+    std::lock_guard lock(mutex_); const auto it = tasks_.find(id);
+    if (it == tasks_.end()) return Result<void>::failure("task_not_found", "Task does not exist");
+    if (it->second.state != TaskState::running) return Result<void>::failure("invalid_transition", "Only running tasks can succeed");
+    it->second.output = std::move(output); it->second.state = TaskState::succeeded; return Result<void>::success();
+}
+Result<void> InMemoryTaskStore::fail(const std::string& id, std::string error) {
+    std::lock_guard lock(mutex_); const auto it = tasks_.find(id);
+    if (it == tasks_.end()) return Result<void>::failure("task_not_found", "Task does not exist");
+    if (it->second.state != TaskState::running) return Result<void>::failure("invalid_transition", "Only running tasks can fail");
+    it->second.error = std::move(error); it->second.state = TaskState::failed; return Result<void>::success();
+}
+Agent::Agent(std::shared_ptr<ModelProvider> p, std::shared_ptr<MemoryStore> m,
+             std::shared_ptr<ToolRegistry> t, std::shared_ptr<const ToolPermissionPolicy> policy, AgentConfig c)
+    : provider_(std::move(p)), memory_(std::move(m)), tools_(std::move(t)), permissions_(std::move(policy)), config_(std::move(c)) {}
+Result<AgentResponse> Agent::run(const std::string& session, const std::string& input, const CancellationToken& token) {
+    if (!provider_ || !memory_ || !tools_ || !permissions_)
+        return Result<AgentResponse>::failure("invalid_agent", "Provider, memory, tools and permissions are required");
+    if (session.empty() || input.empty()) return Result<AgentResponse>::failure("invalid_input", "Session id and input are required");
+    if (config_.max_steps == 0) return Result<AgentResponse>::failure("invalid_config", "max_steps must be greater than zero");
+    auto loaded = memory_->load(session);
+    if (!loaded) return Result<AgentResponse>::failure(loaded.error().code, loaded.error().message);
+    std::vector<Message> transcript{{MessageRole::system, config_.system_prompt, {}, {}}};
+    transcript.insert(transcript.end(), loaded.value().begin(), loaded.value().end());
+    Message user{MessageRole::user, input, {}, {}};
+    auto stored = memory_->append(session, user);
+    if (!stored) return Result<AgentResponse>::failure(stored.error().code, stored.error().message);
+    transcript.push_back(user);
+    for (unsigned step = 0; step < config_.max_steps; ++step) {
+        if (token.is_cancelled()) return Result<AgentResponse>::failure("cancelled", "Agent execution cancelled");
+        auto generated = provider_->generate({transcript, config_.max_tokens, config_.temperature});
+        if (!generated) return Result<AgentResponse>::failure(generated.error().code, generated.error().message);
+        Message assistant{MessageRole::assistant, generated.value().text, {}, {}};
+        transcript.push_back(assistant);
+        if (!assistant.content.empty()) {
+            auto saved = memory_->append(session, assistant);
+            if (!saved) return Result<AgentResponse>::failure(saved.error().code, saved.error().message);
+        }
+        if (generated.value().tool_calls.empty())
+            return Result<AgentResponse>::success({generated.value().text, transcript, step + 1});
+        for (const auto& call : generated.value().tool_calls) {
+            if (token.is_cancelled()) return Result<AgentResponse>::failure("cancelled", "Agent execution cancelled");
+            const auto* tool = tools_->find(call.name);
+            if (!tool) return Result<AgentResponse>::failure("unknown_tool", "Unregistered tool: " + call.name);
+            if (!permissions_->authorize(*tool, call))
+                return Result<AgentResponse>::failure("permission_denied", "Tool not authorized: " + call.name);
+            auto executed = tool->execute(call.arguments);
+            if (!executed) return Result<AgentResponse>::failure(executed.error().code, executed.error().message);
+            Message result{MessageRole::tool, executed.value(), call.name, call.id};
+            transcript.push_back(result);
+            auto saved = memory_->append(session, result);
+            if (!saved) return Result<AgentResponse>::failure(saved.error().code, saved.error().message);
+        }
+    }
+    return Result<AgentResponse>::failure("step_limit", "Agent reached max_steps without a final response");
+}
 }

@@ -5,6 +5,7 @@
 #include "blud/provider.hpp"
 #include "blud/result.hpp"
 #include "blud/runtime.hpp"
+#include "blud/task_executor.hpp"
 #include "blud/tasks.hpp"
 #include "blud/tools.hpp"
 #include "blud/types.hpp"

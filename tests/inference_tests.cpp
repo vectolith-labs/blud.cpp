@@ -1,5 +1,6 @@
 #include <blud/inference/gguf.hpp>
 #include <blud/inference/kernels.hpp>
+#include <blud/inference/tokenizer.hpp>
 #include <array>
 #include <cassert>
 #include <cmath>
@@ -22,8 +23,8 @@ void make_gguf(const std::filesystem::path& path) {
  put<std::uint64_t>(out,1); put<std::uint64_t>(out,2);
  put_string(out,"general.alignment"); put<std::uint32_t>(out,4); put<std::uint32_t>(out,32);
  put_string(out,"tokenizer.ggml.tokens"); put<std::uint32_t>(out,9);
- put<std::uint32_t>(out,8); put<std::uint64_t>(out,2);
- put_string(out,"<unk>"); put_string(out,"hello");
+ put<std::uint32_t>(out,8); put<std::uint64_t>(out,3);
+ put_string(out,"<unk>"); put_string(out,"▁"); put_string(out,"hello");
  put_string(out,"test.weight"); put<std::uint32_t>(out,1);
  put<std::uint64_t>(out,2); put<std::uint32_t>(out,0); put<std::uint64_t>(out,0);
  const auto position=static_cast<std::size_t>(out.tellp());
@@ -64,8 +65,14 @@ int main() {
  assert(weights && std::abs(weights.value()[0]-1.25f)<1e-6f);
  assert(std::abs(weights.value()[1]+2.5f)<1e-6f);
  const auto* tokens=model.value().array("tokenizer.ggml.tokens");
- assert(tokens && tokens->size()==2);
- assert(std::get<std::string>((*tokens)[1])=="hello");
+ assert(tokens && tokens->size()==3);
+ assert(std::get<std::string>((*tokens)[2])=="hello");
+ auto tokenizer=blud::inference::SentencePieceTokenizer::from_gguf(model.value());
+ assert(tokenizer);
+ auto encoded=tokenizer.value().encode("hello",false);
+ assert(encoded && encoded.value().size()==2 && encoded.value()[0]==1 && encoded.value()[1]==2);
+ auto decoded=tokenizer.value().decode(encoded.value());
+ assert(decoded && decoded.value()=="hello");
  std::filesystem::remove(file);
  return 0;
 }

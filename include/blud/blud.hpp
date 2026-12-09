@@ -13,3 +13,4 @@
 #include "blud/version.hpp"
 #include "blud/inference/gguf.hpp"
 #include "blud/inference/kernels.hpp"
+#include "blud/inference/tokenizer.hpp"

@@ -46,7 +46,9 @@ Result<void> InMemoryTaskStore::transition(const std::string& id, TaskState expe
     if (it->second.state != expected) return Result<void>::failure("invalid_transition", "Unexpected task state");
     if (expected == TaskState::succeeded || expected == TaskState::failed || expected == TaskState::cancelled)
         return Result<void>::failure("terminal_task", "Terminal task cannot transition");
-    if (next == TaskState::queued) return Result<void>::failure("invalid_transition", "Cannot transition back to queued");
+    const bool valid = (expected == TaskState::queued && (next == TaskState::running || next == TaskState::cancelled)) ||
+                       (expected == TaskState::running && next == TaskState::cancelled);
+    if (!valid) return Result<void>::failure("invalid_transition", "Unsupported task state transition");
     it->second.state = next; return Result<void>::success();
 }
 Result<void> InMemoryTaskStore::complete(const std::string& id, std::string output) {
@@ -81,9 +83,9 @@ Result<AgentResponse> Agent::run(const std::string& session, const std::string& 
         if (token.is_cancelled()) return Result<AgentResponse>::failure("cancelled", "Agent execution cancelled");
         auto generated = provider_->generate({transcript, config_.max_tokens, config_.temperature});
         if (!generated) return Result<AgentResponse>::failure(generated.error().code, generated.error().message);
-        Message assistant{MessageRole::assistant, generated.value().text, {}, {}};
+        Message assistant{MessageRole::assistant, generated.value().text, {}, {}, generated.value().tool_calls};
         transcript.push_back(assistant);
-        if (!assistant.content.empty()) {
+        if (!assistant.content.empty() || !assistant.tool_calls.empty()) {
             auto saved = memory_->append(session, assistant);
             if (!saved) return Result<AgentResponse>::failure(saved.error().code, saved.error().message);
         }

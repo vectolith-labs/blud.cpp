@@ -56,8 +56,6 @@ int main() {
     assert(task && task.value().state == blud::TaskState::succeeded);
     assert(!tasks.transition("task-1", blud::TaskState::succeeded, blud::TaskState::running));
 
-    assert(tasks.insert({"task-2", "run through executor"}));
-    blud::TaskExecutor executor(std::make_shared<blud::InMemoryTaskStore>());
     auto task_store = std::make_shared<blud::InMemoryTaskStore>();
     assert(task_store->insert({"task-3", "execute me"}));
     blud::TaskExecutor working_executor(task_store);
@@ -65,6 +63,17 @@ int main() {
     assert(task_response && task_response.value().text == "completed");
     auto completed_task = task_store->get("task-3");
     assert(completed_task && completed_task.value().state == blud::TaskState::succeeded);
+
+    auto protected_provider = std::make_shared<FakeProvider>();
+    protected_provider->use_tool = true;
+    auto protected_tools = std::make_shared<blud::ToolRegistry>();
+    assert(protected_tools->add({"dangerous", "Requires approval", true, [](const std::string&) {
+        return blud::Result<std::string>::success("should not execute");
+    }}));
+    auto deny_policy = std::make_shared<blud::DenyAllUnapproved>();
+    blud::Agent protected_agent(protected_provider, memory, protected_tools, deny_policy);
+    auto denied = protected_agent.run("protected-session", "try tool");
+    assert(!denied && denied.error().code == "permission_denied");
 
     blud::CancellationToken cancelled;
     cancelled.cancel();

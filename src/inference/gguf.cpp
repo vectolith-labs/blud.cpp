@@ -1,0 +1,255 @@
+#include "blud/inference/gguf.hpp"
+#include <algorithm>
+#include <bit>
+#include <cstring>
+#include <fstream>
+#include <limits>
+#include <set>
+#include <type_traits>
+
+namespace blud::inference {
+namespace {
+class Reader {
+public:
+ explicit Reader(std::span<const std::byte> bytes) : bytes_(bytes) {}
+ template<class T> bool read(T& value) {
+  static_assert(std::is_trivially_copyable_v<T>);
+  if (remaining() < sizeof(T)) return false;
+  std::memcpy(&value, bytes_.data()+position_, sizeof(T));
+  position_ += sizeof(T);
+  if constexpr (std::endian::native == std::endian::big) {
+   auto* p=reinterpret_cast<std::byte*>(&value);
+   std::reverse(p,p+sizeof(T));
+  }
+  return true;
+ }
+ bool read_string(std::string& value) {
+  std::uint64_t size{};
+  if(!read(size) || size>remaining() || size>64ULL*1024ULL*1024ULL) return false;
+  value.assign(reinterpret_cast<const char*>(bytes_.data()+position_),static_cast<std::size_t>(size));
+  position_+=static_cast<std::size_t>(size);
+  return true;
+ }
+ bool skip(std::uint64_t n) {
+  if(n>remaining()) return false;
+  position_+=static_cast<std::size_t>(n); return true;
+ }
+ [[nodiscard]] std::size_t position() const noexcept { return position_; }
+ [[nodiscard]] std::size_t remaining() const noexcept { return bytes_.size()-position_; }
+private:
+ std::span<const std::byte> bytes_; std::size_t position_{0};
+};
+bool skip_value(Reader& r, GgufValueType type, unsigned depth=0) {
+ if(depth>8) return false;
+ switch(type) {
+  case GgufValueType::uint8: case GgufValueType::int8: case GgufValueType::boolean: return r.skip(1);
+  case GgufValueType::uint16: case GgufValueType::int16: return r.skip(2);
+  case GgufValueType::uint32: case GgufValueType::int32: case GgufValueType::float32: return r.skip(4);
+  case GgufValueType::uint64: case GgufValueType::int64: case GgufValueType::float64: return r.skip(8);
+  case GgufValueType::string: { std::string ignored; return r.read_string(ignored); }
+  case GgufValueType::array: {
+   std::uint32_t element_type{}; std::uint64_t count{};
+   if(!r.read(element_type)||element_type>12||!r.read(count)||count>100000000ULL) return false;
+   for(std::uint64_t i=0;i<count;++i)
+    if(!skip_value(r,static_cast<GgufValueType>(element_type),depth+1)) return false;
+   return true;
+  }
+ }
+ return false;
+}
+bool read_value(Reader& r,GgufValueType type,GgufValue& out) {
+ std::uint8_t u8{}; std::int8_t i8{}; std::uint16_t u16{}; std::int16_t i16{};
+ std::uint32_t u32{}; std::int32_t i32{}; std::uint64_t u64{}; std::int64_t i64{};
+ float f32{}; double f64{}; std::uint8_t b{}; std::string s;
+ switch(type) {
+  case GgufValueType::uint8: if(!r.read(u8)) return false; out=static_cast<std::uint64_t>(u8); return true;
+  case GgufValueType::int8: if(!r.read(i8)) return false; out=static_cast<std::int64_t>(i8); return true;
+  case GgufValueType::uint16: if(!r.read(u16)) return false; out=static_cast<std::uint64_t>(u16); return true;
+  case GgufValueType::int16: if(!r.read(i16)) return false; out=static_cast<std::int64_t>(i16); return true;
+  case GgufValueType::uint32: if(!r.read(u32)) return false; out=static_cast<std::uint64_t>(u32); return true;
+  case GgufValueType::int32: if(!r.read(i32)) return false; out=static_cast<std::int64_t>(i32); return true;
+  case GgufValueType::uint64: if(!r.read(u64)) return false; out=u64; return true;
+  case GgufValueType::int64: if(!r.read(i64)) return false; out=i64; return true;
+  case GgufValueType::float32: if(!r.read(f32)) return false; out=static_cast<double>(f32); return true;
+  case GgufValueType::float64: if(!r.read(f64)) return false; out=f64; return true;
+  case GgufValueType::boolean: if(!r.read(b)||b>1) return false; out=(b!=0); return true;
+  case GgufValueType::string: if(!r.read_string(s)) return false; out=std::move(s); return true;
+  case GgufValueType::array: return false;
+ }
+ return false;
+}
+struct BlockLayout { std::uint32_t elements; std::uint32_t bytes; };
+bool block_layout(GgmlType type,BlockLayout& b) {
+ switch(type) {
+  case GgmlType::f32: b={1,4}; return true;
+  case GgmlType::f16: b={1,2}; return true;
+  case GgmlType::q4_0: b={32,18}; return true;
+  case GgmlType::q4_1: b={32,20}; return true;
+  case GgmlType::q5_0: b={32,22}; return true;
+  case GgmlType::q5_1: b={32,24}; return true;
+  case GgmlType::q8_0: b={32,34}; return true;
+ }
+ return false;
+}
+bool tensor_size(const GgufTensorInfo& t,std::uint64_t& bytes) {
+ BlockLayout b{}; if(!block_layout(t.type,b)) return false;
+ const auto n=t.element_count();
+ if(n%b.elements!=0 || n/b.elements>std::numeric_limits<std::uint64_t>::max()/b.bytes) return false;
+ bytes=(n/b.elements)*b.bytes; return true;
+}
+float half_to_float(std::uint16_t h) {
+ const std::uint32_t sign=static_cast<std::uint32_t>(h&0x8000U)<<16U;
+ std::uint32_t exp=(h>>10U)&0x1fU, mant=h&0x3ffU, bits{};
+ if(exp==0) {
+  if(mant==0) bits=sign;
+  else { int e=-14; while((mant&0x400U)==0){mant<<=1U;--e;} mant&=0x3ffU; bits=sign|(static_cast<std::uint32_t>(e+127)<<23U)|(mant<<13U); }
+ } else if(exp==31) bits=sign|0x7f800000U|(mant<<13U);
+ else bits=sign|((exp+112U)<<23U)|(mant<<13U);
+ return std::bit_cast<float>(bits);
+}
+float read_half(const std::byte* p) {
+ std::uint16_t h{}; std::memcpy(&h,p,2);
+ if constexpr(std::endian::native==std::endian::big) h=static_cast<std::uint16_t>((h>>8U)|(h<<8U));
+ return half_to_float(h);
+}
+}
+std::uint64_t GgufTensorInfo::element_count() const noexcept {
+ std::uint64_t count=1;
+ for(auto d:dimensions) { if(d==0 || count>std::numeric_limits<std::uint64_t>::max()/d) return 0; count*=d; }
+ return count;
+}
+Result<GgufFile> GgufFile::open(const std::filesystem::path& path) {
+ try {
+  std::ifstream in(path,std::ios::binary|std::ios::ate);
+  if(!in) return Result<GgufFile>::failure("gguf_open_failed","Cannot open model file: "+path.string());
+  const auto end=in.tellg();
+  if(end<0 || static_cast<std::uint64_t>(end)>std::numeric_limits<std::size_t>::max())
+   return Result<GgufFile>::failure("gguf_file_size","Model file is too large for this process");
+  GgufFile model; model.file_data_.resize(static_cast<std::size_t>(end)); in.seekg(0);
+  if(!model.file_data_.empty() && !in.read(reinterpret_cast<char*>(model.file_data_.data()),static_cast<std::streamsize>(model.file_data_.size())))
+   return Result<GgufFile>::failure("gguf_read_failed","Unable to read complete model file");
+  Reader r(model.file_data_);
+  std::uint32_t magic{},version{}; std::uint64_t tensor_count{},metadata_count{};
+  if(!r.read(magic)||magic!=0x46554747U) return Result<GgufFile>::failure("gguf_magic","File does not have GGUF magic");
+  if(!r.read(version)||(version!=2&&version!=3)) return Result<GgufFile>::failure("gguf_version","Only GGUF versions 2 and 3 are supported");
+  if(!r.read(tensor_count)||!r.read(metadata_count)||tensor_count>1000000||metadata_count>1000000)
+   return Result<GgufFile>::failure("gguf_header","Invalid GGUF header counts");
+  model.version_=version;
+  for(std::uint64_t i=0;i<metadata_count;++i) {
+   std::string key; std::uint32_t raw_type{};
+   if(!r.read_string(key)||!r.read(raw_type)||raw_type>12)
+    return Result<GgufFile>::failure("gguf_metadata","Malformed GGUF metadata entry");
+   const auto type=static_cast<GgufValueType>(raw_type);
+   if(type==GgufValueType::array) {
+    std::uint32_t element_type{}; std::uint64_t count{};
+    if(!r.read(element_type)||element_type>12||!r.read(count)||count>100000000ULL)
+     return Result<GgufFile>::failure("gguf_metadata","Malformed GGUF metadata array header");
+    std::vector<GgufValue> values; values.reserve(static_cast<std::size_t>(count));
+    for(std::uint64_t n=0;n<count;++n) {
+     GgufValue item;
+     if(!read_value(r,static_cast<GgufValueType>(element_type),item))
+      return Result<GgufFile>::failure("gguf_metadata","Malformed GGUF metadata array value");
+     values.push_back(std::move(item));
+    }
+    model.arrays_.insert_or_assign(std::move(key),std::move(values));
+    continue;
+   }
+   GgufValue value;
+   if(!read_value(r,type,value)) return Result<GgufFile>::failure("gguf_metadata","Malformed GGUF metadata value");
+   model.metadata_.insert_or_assign(std::move(key),std::move(value));
+  }
+  if(const auto it=model.metadata_.find("general.alignment");it!=model.metadata_.end()) {
+   if(const auto* value=std::get_if<std::uint64_t>(&it->second)) model.alignment_=*value;
+  }
+  if(model.alignment_==0 || (model.alignment_&(model.alignment_-1))!=0 || model.alignment_>4096)
+   return Result<GgufFile>::failure("gguf_alignment","Invalid GGUF tensor alignment");
+  for(std::uint64_t i=0;i<tensor_count;++i) {
+   GgufTensorInfo t; std::uint32_t dimensions{},type{};
+   if(!r.read_string(t.name)||!r.read(dimensions)||dimensions==0||dimensions>4)
+    return Result<GgufFile>::failure("gguf_tensor","Malformed tensor descriptor");
+   t.dimensions.resize(dimensions);
+   for(auto& d:t.dimensions) if(!r.read(d)||d==0) return Result<GgufFile>::failure("gguf_tensor","Invalid tensor dimensions");
+   if(!r.read(type)) return Result<GgufFile>::failure("gguf_tensor","Missing tensor type");
+   t.type=static_cast<GgmlType>(type);
+   if(!r.read(t.offset)||!tensor_size(t,t.byte_size))
+    return Result<GgufFile>::failure("gguf_tensor_type","Unsupported tensor type or invalid block dimensions: "+t.name);
+   if(!model.tensors_.emplace(t.name,std::move(t)).second)
+    return Result<GgufFile>::failure("gguf_duplicate_tensor","Duplicate tensor name");
+  }
+  const auto aligned=(r.position()+model.alignment_-1)&~(model.alignment_-1);
+  if(aligned>model.file_data_.size()) return Result<GgufFile>::failure("gguf_data_offset","Tensor data offset exceeds file size");
+  model.data_offset_=aligned;
+  for(const auto& [name,t]:model.tensors_) {
+   if(t.offset>model.file_data_.size()-model.data_offset_ || t.byte_size>model.file_data_.size()-model.data_offset_-t.offset)
+    return Result<GgufFile>::failure("gguf_tensor_bounds","Tensor data exceeds file bounds: "+name);
+  }
+  return Result<GgufFile>::success(std::move(model));
+ } catch(const std::exception& e) {
+  return Result<GgufFile>::failure("gguf_exception",e.what());
+ }
+}
+const std::vector<GgufValue>* GgufFile::array(const std::string& key) const noexcept { const auto it=arrays_.find(key); return it==arrays_.end()?nullptr:&it->second; }
+const GgufTensorInfo* GgufFile::tensor(const std::string& name) const noexcept {
+ const auto it=tensors_.find(name); return it==tensors_.end()?nullptr:&it->second;
+}
+Result<std::vector<std::byte>> GgufFile::tensor_bytes(const std::string& name) const {
+ const auto* info=tensor(name);
+ if(!info) return Result<std::vector<std::byte>>::failure("tensor_not_found","Tensor not found: "+name);
+ const auto begin=static_cast<std::size_t>(data_offset_+info->offset);
+ std::vector<std::byte> copy(file_data_.begin()+static_cast<std::ptrdiff_t>(begin),file_data_.begin()+static_cast<std::ptrdiff_t>(begin+info->byte_size));
+ return Result<std::vector<std::byte>>::success(std::move(copy));
+}
+Result<std::vector<float>> GgufFile::tensor_f32(const std::string& name) const {
+ const auto* info=tensor(name);
+ if(!info) return Result<std::vector<float>>::failure("tensor_not_found","Tensor not found: "+name);
+ auto raw=tensor_bytes(name); if(!raw) return Result<std::vector<float>>::failure(raw.error().code,raw.error().message);
+ const auto& bytes=raw.value(); const auto count=static_cast<std::size_t>(info->element_count());
+ std::vector<float> output(count);
+ const auto* p=bytes.data();
+ switch(info->type) {
+  case GgmlType::f32:
+   std::memcpy(output.data(),p,count*sizeof(float)); break;
+  case GgmlType::f16:
+   for(std::size_t i=0;i<count;++i) output[i]=read_half(p+i*2); break;
+  case GgmlType::q4_0:
+  case GgmlType::q4_1:
+  case GgmlType::q5_0:
+  case GgmlType::q5_1:
+  case GgmlType::q8_0: {
+   constexpr std::size_t block=32;
+   const bool q4=info->type==GgmlType::q4_0||info->type==GgmlType::q4_1;
+   const bool q5=info->type==GgmlType::q5_0||info->type==GgmlType::q5_1;
+   const bool affine=info->type==GgmlType::q4_1||info->type==GgmlType::q5_1;
+   const std::size_t block_bytes=info->type==GgmlType::q4_0?18:info->type==GgmlType::q4_1?20:info->type==GgmlType::q5_0?22:info->type==GgmlType::q5_1?24:34;
+   for(std::size_t base=0;base<count;base+=block) {
+    const auto* b=p+(base/block)*block_bytes;
+    const float d=read_half(b), m=affine?read_half(b+2):0.0f;
+    const std::size_t qs_offset=affine?4:2;
+    if(q4) {
+     for(std::size_t i=0;i<16;++i) {
+      const auto packed=std::to_integer<unsigned char>(b[qs_offset+i]);
+      output[base+i]=d*static_cast<float>(packed&15U)+(affine?m:-8.0f*d);
+      output[base+i+16]=d*static_cast<float>(packed>>4U)+(affine?m:-8.0f*d);
+     }
+    } else if(q5) {
+     const auto* high=b+qs_offset; const auto* low=high+4;
+     for(std::size_t i=0;i<16;++i) {
+      const auto mask=static_cast<unsigned char>(1U<<i);
+      const auto lo=std::to_integer<unsigned char>(low[i]);
+      const int qlo=static_cast<int>(lo&15U), qhi=static_cast<int>(lo>>4U);
+      const int a=qlo+((std::to_integer<unsigned char>(high[i/8])&mask)?16:0);
+      const int c=qhi+((std::to_integer<unsigned char>(high[i/8+2])&mask)?16:0);
+      output[base+i]=d*static_cast<float>(a)+(affine?m:-16.0f*d);
+      output[base+i+16]=d*static_cast<float>(c)+(affine?m:-16.0f*d);
+     }
+    } else {
+     const auto* qs=b+2;
+     for(std::size_t i=0;i<32;++i) output[base+i]=d*static_cast<float>(static_cast<std::int8_t>(std::to_integer<unsigned char>(qs[i])));
+    }
+   }
+   break;
+  }
+ }
+ return Result<std::vector<float>>::success(std::move(output));
+}
+} // namespace blud::inference

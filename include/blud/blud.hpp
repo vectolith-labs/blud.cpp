@@ -11,3 +11,5 @@
 #include "blud/tools.hpp"
 #include "blud/types.hpp"
 #include "blud/version.hpp"
+#include "blud/inference/gguf.hpp"
+#include "blud/inference/kernels.hpp"

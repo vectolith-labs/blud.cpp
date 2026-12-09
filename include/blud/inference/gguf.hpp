@@ -1,0 +1,60 @@
+#pragma once
+#include "blud/result.hpp"
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <map>
+#include <span>
+#include <string>
+#include <variant>
+#include <vector>
+
+namespace blud::inference {
+
+enum class GgufValueType : std::uint32_t {
+    uint8 = 0, int8 = 1, uint16 = 2, int16 = 3, uint32 = 4,
+    int32 = 5, float32 = 6, boolean = 7, string = 8, array = 9,
+    uint64 = 10, int64 = 11, float64 = 12
+};
+
+enum class GgmlType : std::uint32_t {
+    f32 = 0, f16 = 1, q4_0 = 2, q4_1 = 3, q5_0 = 6,
+    q5_1 = 7, q8_0 = 8
+};
+
+using GgufValue = std::variant<std::uint64_t, std::int64_t, double, bool, std::string>;
+
+struct GgufTensorInfo {
+    std::string name;
+    std::vector<std::uint64_t> dimensions;
+    GgmlType type{GgmlType::f32};
+    std::uint64_t offset{0};
+    std::uint64_t byte_size{0};
+    [[nodiscard]] std::uint64_t element_count() const noexcept;
+};
+
+class GgufFile {
+public:
+    static Result<GgufFile> open(const std::filesystem::path& path);
+
+    [[nodiscard]] std::uint32_t version() const noexcept { return version_; }
+    [[nodiscard]] std::uint64_t alignment() const noexcept { return alignment_; }
+    [[nodiscard]] const std::map<std::string, GgufValue>& metadata() const noexcept { return metadata_; }
+    [[nodiscard]] const std::map<std::string, std::vector<GgufValue>>& arrays() const noexcept { return arrays_; }
+    [[nodiscard]] const std::vector<GgufValue>* array(const std::string& key) const noexcept;
+    [[nodiscard]] const std::map<std::string, GgufTensorInfo>& tensors() const noexcept { return tensors_; }
+    [[nodiscard]] const GgufTensorInfo* tensor(const std::string& name) const noexcept;
+    [[nodiscard]] Result<std::vector<float>> tensor_f32(const std::string& name) const;
+    [[nodiscard]] Result<std::vector<std::byte>> tensor_bytes(const std::string& name) const;
+
+private:
+    std::uint32_t version_{0};
+    std::uint64_t alignment_{32};
+    std::uint64_t data_offset_{0};
+    std::vector<std::byte> file_data_;
+    std::map<std::string, GgufValue> metadata_;
+    std::map<std::string, std::vector<GgufValue>> arrays_;
+    std::map<std::string, GgufTensorInfo> tensors_;
+};
+
+} // namespace blud::inference

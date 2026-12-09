@@ -56,6 +56,16 @@ int main() {
     assert(task && task.value().state == blud::TaskState::succeeded);
     assert(!tasks.transition("task-1", blud::TaskState::succeeded, blud::TaskState::running));
 
+    assert(tasks.insert({"task-2", "run through executor"}));
+    blud::TaskExecutor executor(std::make_shared<blud::InMemoryTaskStore>());
+    auto task_store = std::make_shared<blud::InMemoryTaskStore>();
+    assert(task_store->insert({"task-3", "execute me"}));
+    blud::TaskExecutor working_executor(task_store);
+    auto task_response = working_executor.execute("task-3", agent);
+    assert(task_response && task_response.value().text == "completed");
+    auto completed_task = task_store->get("task-3");
+    assert(completed_task && completed_task.value().state == blud::TaskState::succeeded);
+
     blud::CancellationToken cancelled;
     cancelled.cancel();
     assert(cancelled.is_cancelled());

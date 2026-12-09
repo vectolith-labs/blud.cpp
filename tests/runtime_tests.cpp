@@ -48,6 +48,12 @@ int main() {
     auto history = memory->load("session-1");
     assert(history && history.value().size() == 4);
     assert(history.value()[1].tool_calls.size() == 1);
+    assert(runtime.set_agent(std::make_shared<blud::Agent>(agent)));
+    assert(runtime.start());
+    auto runtime_response = runtime.run("runtime-session", "hello through runtime");
+    assert(runtime_response && runtime_response.value().text == "completed");
+    runtime.stop();
+    assert(!runtime.run("runtime-session", "must fail"));
 
     blud::InMemoryTaskStore tasks;
     assert(tasks.insert({"task-1", "do work"}));

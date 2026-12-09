@@ -8,11 +8,12 @@ public:
     blud::Result<blud::GenerationResponse> generate(const blud::GenerationRequest&) override {
         ++calls;
         if (calls == 1 && use_tool)
-            return blud::Result<blud::GenerationResponse>::success({"", {{"call-1", "echo", "hello"}}, false});
+            return blud::Result<blud::GenerationResponse>::success({"", {{"call-1", tool_name, "hello"}}, false});
         return blud::Result<blud::GenerationResponse>::success({"completed", {}, true});
     }
     int calls{0};
     bool use_tool{false};
+    std::string tool_name{"echo"};
 };
 class AllowTools final : public blud::ToolPermissionPolicy {
 public:
@@ -66,6 +67,7 @@ int main() {
 
     auto protected_provider = std::make_shared<FakeProvider>();
     protected_provider->use_tool = true;
+    protected_provider->tool_name = "dangerous";
     auto protected_tools = std::make_shared<blud::ToolRegistry>();
     assert(protected_tools->add({"dangerous", "Requires approval", true, [](const std::string&) {
         return blud::Result<std::string>::success("should not execute");

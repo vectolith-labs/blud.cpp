@@ -22,10 +22,12 @@ cmake --install build --prefix install
 - Tensor bounds/alignment validation and supported tensor decoding: F32, F16, Q4_0, Q4_1, Q5_0, Q5_1 and Q8_0.
 - SentencePiece/llama vocabulary tokenizer with GGUF metadata loading, unigram Viterbi segmentation, byte-fallback support and decoding.
 - Token sampling with temperature, top-k, nucleus/top-p filtering, repeat penalty and seeded randomness.
+- A native Llama-family CPU decoder: RMSNorm, RoPE, grouped-query attention, per-layer KV cache, SwiGLU feed-forward blocks and tied/untied output embeddings.
+- A concrete `LlamaCpuProvider` implementation of the runtime `ModelProvider` contract.
 - Dependency-free CPU kernels: matrix multiplication, RMSNorm, softmax, SiLU, elementwise add/multiply, rotary position embedding and argmax.
 - Provider-neutral runtime interface remains independent of inference implementation.
 
-This is the foundation, not yet a complete text-generation engine. The current reader loads the GGUF file into process memory. Transformer graph execution, KV cache, sampling, streaming, GPT-2 BPE tokenization and quantized formats beyond the listed set are still being implemented. The current SentencePiece tokenizer intentionally rejects unsupported tokenizer families rather than silently producing incorrect token IDs. The current scalar kernels prioritize correctness and portability over throughput; SIMD and accelerator backends are subsequent optimizations.
+This is the foundation, not yet a complete text-generation engine. The current reader loads the GGUF file into process memory. Streaming generation, GPT-2 BPE tokenization, model families beyond Llama and quantized formats beyond the listed set are still being implemented. The current CPU backend uses scalar kernels and loads model weights into memory; it is a functional first backend, not yet performance-equivalent to llama.cpp. The current SentencePiece tokenizer intentionally rejects unsupported tokenizer families rather than silently producing incorrect token IDs. The current scalar kernels prioritize correctness and portability over throughput; SIMD and accelerator backends are subsequent optimizations.
 
 ## Durable agent state
 

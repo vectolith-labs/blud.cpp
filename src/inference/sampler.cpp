@@ -13,7 +13,11 @@ Result<std::int32_t> Sampler::sample(std::span<const float> logits,
     config_.repeat_penalty<=0.0f||!std::isfinite(config_.temperature)||
     !std::isfinite(config_.top_p)||!std::isfinite(config_.repeat_penalty))
   return Result<std::int32_t>::failure("sampler_config","Invalid sampling configuration");
+ if(std::any_of(logits.begin(),logits.end(),[](float value){return std::isnan(value)||value==std::numeric_limits<float>::infinity();}))
+  return Result<std::int32_t>::failure("sampler_numeric","Logits contain NaN or positive infinity");
  std::vector<float> scores(logits.begin(),logits.end());
+ if(*std::max_element(scores.begin(),scores.end())==-std::numeric_limits<float>::infinity())
+  return Result<std::int32_t>::failure("sampler_numeric","All candidate logits are masked");
  const auto recent_count=std::min(config_.repeat_window,recent_tokens.size());
  for(std::size_t i=recent_tokens.size()-recent_count;i<recent_tokens.size();++i) {
   const auto token=recent_tokens[i];

@@ -1,4 +1,8 @@
 #pragma once
+#include "blud/agent.hpp"
+#include "blud/cancellation.hpp"
+#include "blud/result.hpp"
+#include <memory>
 #include <string>
 namespace blud {
 struct RuntimeConfig {
@@ -13,8 +17,12 @@ public:
     [[nodiscard]] RuntimeState state() const noexcept;
     bool start() noexcept;
     void stop() noexcept;
+    Result<void> set_agent(std::shared_ptr<Agent> agent);
+    Result<AgentResponse> run(const std::string& session_id, const std::string& input,
+                              const CancellationToken& cancellation = {});
 private:
     RuntimeConfig config_;
     RuntimeState state_{RuntimeState::stopped};
+    std::shared_ptr<Agent> agent_;
 };
 } // namespace blud

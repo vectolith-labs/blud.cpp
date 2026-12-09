@@ -15,6 +15,19 @@ bool Runtime::start() noexcept {
     return true;
 }
 void Runtime::stop() noexcept { state_ = RuntimeState::stopped; }
+Result<void> Runtime::set_agent(std::shared_ptr<Agent> agent) {
+    if (!agent) return Result<void>::failure("invalid_agent", "Cannot attach a null agent");
+    if (state_ == RuntimeState::running) return Result<void>::failure("runtime_running", "Stop runtime before replacing its agent");
+    agent_ = std::move(agent);
+    return Result<void>::success();
+}
+Result<AgentResponse> Runtime::run(const std::string& session, const std::string& input,
+                                   const CancellationToken& token) {
+    if (state_ != RuntimeState::running)
+        return Result<AgentResponse>::failure("runtime_stopped", "Runtime must be started before executing turns");
+    if (!agent_) return Result<AgentResponse>::failure("agent_unconfigured", "No agent is attached to this runtime");
+    return agent_->run(session, input, token);
+}
 
 Result<void> ToolRegistry::add(ToolDefinition tool) {
     if (tool.name.empty()) return Result<void>::failure("invalid_tool", "Tool name cannot be empty");
@@ -116,6 +129,7 @@ Result<AgentResponse> Agent::run(const std::string& session, const std::string& 
     for (unsigned step = 0; step < config_.max_steps; ++step) {
         if (token.is_cancelled()) return Result<AgentResponse>::failure("cancelled", "Agent execution cancelled");
         auto generated = provider_->generate({transcript, config_.max_tokens, config_.temperature});
+        if (token.is_cancelled()) return Result<AgentResponse>::failure("cancelled", "Agent execution cancelled");
         if (!generated) return Result<AgentResponse>::failure(generated.error().code, generated.error().message);
 
         Message assistant{MessageRole::assistant, generated.value().text, {}, {}, generated.value().tool_calls};

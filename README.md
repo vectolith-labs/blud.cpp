@@ -13,6 +13,9 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 cmake --install build --prefix install
+
+# Run a local GGUF Llama model
+./build/examples/blud_infer /path/to/model.gguf "Explain the architecture"
 ```
 
 ## Native inference foundation
@@ -27,7 +30,7 @@ cmake --install build --prefix install
 - Dependency-free CPU kernels: matrix multiplication, RMSNorm, softmax, SiLU, elementwise add/multiply, rotary position embedding and argmax.
 - Provider-neutral runtime interface remains independent of inference implementation.
 
-This is the foundation, not yet a complete text-generation engine. The current reader loads the GGUF file into process memory. Streaming generation, GPT-2 BPE tokenization, model families beyond Llama and quantized formats beyond the listed set are still being implemented. The current CPU backend uses scalar kernels and loads model weights into memory; it is a functional first backend, not yet performance-equivalent to llama.cpp. The current SentencePiece tokenizer intentionally rejects unsupported tokenizer families rather than silently producing incorrect token IDs. The current scalar kernels prioritize correctness and portability over throughput; SIMD and accelerator backends are subsequent optimizations.
+This is the foundation, not yet a complete text-generation engine. The current reader loads the GGUF file into process memory. Streaming generation, GPT-2 BPE tokenization, model families beyond Llama and quantized formats beyond the listed set are still being implemented. The current CPU backend uses scalar kernels and expands supported quantized weights to float during model loading. It is a functional pure-C++ reference implementation and is not yet performance- or memory-equivalent to llama.cpp. The current SentencePiece tokenizer intentionally rejects unsupported tokenizer families rather than silently producing incorrect token IDs. The current scalar kernels prioritize correctness and portability over throughput; SIMD and accelerator backends are subsequent optimizations.
 
 ## Durable agent state
 

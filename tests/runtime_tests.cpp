@@ -94,7 +94,7 @@ int main() {
     {
         blud::FileMemoryStore durable_memory(store_root / "memory");
         blud::Message persisted{blud::MessageRole::assistant, "saved across restart", "assistant", "",
-                                {{"call-1", "echo", "{\\"ok\\":true}"}}};
+                                {{"call-1", "echo", "json=ok"}}};
         assert(durable_memory.append("session/with:unsafe-id", persisted));
     }
     {

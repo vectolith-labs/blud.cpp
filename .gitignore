@@ -1,0 +1,15 @@
+/build/
+/cmake-build-*/
+/out/
+/dist/
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+Testing/
+coverage/
+*.profraw
+*.profdata
+*.tmp
+*.log

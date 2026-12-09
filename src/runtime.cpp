@@ -1,6 +1,7 @@
 #include "blud/runtime.hpp"
 #include "blud/agent.hpp"
 #include "blud/tasks.hpp"
+#include "blud/task_executor.hpp"
 #include <utility>
 namespace blud {
 Runtime::Runtime(RuntimeConfig config) : config_(std::move(config)) {}
@@ -14,6 +15,27 @@ Result<void> ToolRegistry::add(ToolDefinition tool) {
     if (!tool.execute) return Result<void>::failure("invalid_tool", "Tool executor is required");
     if (tools_.contains(tool.name)) return Result<void>::failure("duplicate_tool", "Tool is already registered");
     tools_.emplace(tool.name, std::move(tool)); return Result<void>::success();
+Result<AgentResponse> TaskExecutor::execute(const std::string& id, Agent& agent, const CancellationToken& token) {
+    if (!store_) return Result<AgentResponse>::failure("invalid_task_store", "Task store is required");
+    auto task = store_->get(id);
+    if (!task) return Result<AgentResponse>::failure(task.error().code, task.error().message);
+    auto started = store_->transition(id, TaskState::queued, TaskState::running);
+    if (!started) return Result<AgentResponse>::failure(started.error().code, started.error().message);
+    auto result = agent.run(id, task.value().input, token);
+    if (!result) {
+        if (result.error().code == "cancelled") {
+            auto cancelled = store_->transition(id, TaskState::running, TaskState::cancelled);
+            if (!cancelled) return Result<AgentResponse>::failure(cancelled.error().code, cancelled.error().message);
+        } else {
+            auto failed = store_->fail(id, result.error().message);
+            if (!failed) return Result<AgentResponse>::failure(failed.error().code, failed.error().message);
+        }
+        return Result<AgentResponse>::failure(result.error().code, result.error().message);
+    }
+    auto completed = store_->complete(id, result.value().text);
+    if (!completed) return Result<AgentResponse>::failure(completed.error().code, completed.error().message);
+    return result;
+}
 }
 const ToolDefinition* ToolRegistry::find(const std::string& name) const {
     const auto it = tools_.find(name); return it == tools_.end() ? nullptr : &it->second;

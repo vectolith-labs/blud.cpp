@@ -19,3 +19,11 @@ if(BLUD_BUILD_TESTS)
  enable_testing()
  add_subdirectory(tests)
 endif()
+
+include(GNUInstallDirs)
+install(TARGETS blud EXPORT bludTargets
+    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+install(EXPORT bludTargets NAMESPACE blud:: DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/blud)

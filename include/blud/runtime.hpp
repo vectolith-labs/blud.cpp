@@ -1,7 +1,10 @@
 #pragma once
 #include <string>
 namespace blud {
-struct RuntimeConfig { std::string instance_name{"blud"}; };
+struct RuntimeConfig {
+    std::string instance_name{"blud"};
+    unsigned max_agent_steps{8};
+};
 enum class RuntimeState { stopped, running };
 class Runtime {
 public:
@@ -14,4 +17,4 @@ private:
     RuntimeConfig config_;
     RuntimeState state_{RuntimeState::stopped};
 };
-}
+} // namespace blud

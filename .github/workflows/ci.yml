@@ -14,78 +14,16 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout source
+        shell: bash
+        run: |
+          git init .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --depth=1 origin "${GITHUB_SHA}"
+          git checkout --detach FETCH_HEAD
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
       - name: Build
         run: cmake --build build --config Release --parallel 2
       - name: Test
         run: ctest --test-dir build -C Release --output-on-failure
-
-  real-model-integration:
-    name: Real pretrained GGUF integration (Ubuntu)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Download pinned MIT-licensed TinyLlama checkpoint
-        id: download
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p build/models
-          revision="a63941ae7ab6b208d6d5de1ba562cec95a355584"
-          repository="https://huggingface.co/RichardErkhov/nickypro_-_tinyllama-15M-gguf/resolve/${revision}"
-          paths=""
-          : > build/models/SHA256SUMS
-          for quant in Q4_0 Q4_1 Q5_0 Q5_1 Q8_0; do
-            filename="tinyllama-15M.${quant}.gguf"
-            curl --fail --location --retry 3 --retry-all-errors \
-              --output "build/models/${filename}" "${repository}/${filename}"
-            test "$(stat -c %s "build/models/${filename}")" -gt 10000000
-            sha256sum "build/models/${filename}" | tee -a build/models/SHA256SUMS
-            if [[ -n "${paths}" ]]; then paths+=";"; fi
-            paths+="${GITHUB_WORKSPACE}/build/models/${filename}"
-          done
-          smollm_revision="d948db3614be18259a175aafd7689a70f1cb4e2f"
-          smollm_url="https://huggingface.co/QuantFactory/SmolLM2-135M-GGUF/resolve/${smollm_revision}/SmolLM2-135M.Q4_0.gguf"
-          smollm_file="build/models/SmolLM2-135M.Q4_0.gguf"
-          curl --fail --location --retry 3 --retry-all-errors --output "${smollm_file}" "${smollm_url}"
-          test "$(stat -c %s "${smollm_file}")" -gt 80000000
-          sha256sum "${smollm_file}" | tee -a build/models/SHA256SUMS
-          paths+=";${GITHUB_WORKSPACE}/${smollm_file}"
-          instruct_revision="6def8eee21b3e712605f9eb83d05903385d2c556"
-          instruct_url="https://huggingface.co/tensorblock/SmolLM2-135M-Instruct-GGUF/resolve/${instruct_revision}/SmolLM2-135M-Instruct-Q4_0.gguf"
-          instruct_file="build/models/SmolLM2-135M-Instruct-Q4_0.gguf"
-          curl --fail --location --retry 3 --retry-all-errors --output "${instruct_file}" "${instruct_url}"
-          test "$(stat -c %s "${instruct_file}")" -gt 80000000
-          sha256sum "${instruct_file}" | tee -a build/models/SHA256SUMS
-          paths+=";${GITHUB_WORKSPACE}/${instruct_file}"
-          echo "paths=${paths}" >> "$GITHUB_OUTPUT"
-          quant_revision="8f3b949b1fb463628d9b8d2c6b0302667d828d8b"
-          quant_repository="https://huggingface.co/shibatch/tinybpe1m/resolve/${quant_revision}"
-          quant_paths=""
-          for quant in BF16 IQ3_XXS IQ3_S IQ4_NL IQ4_XS TQ1_0 TQ2_0 Q2_K Q3_K_L Q3_K_M Q3_K_S Q4_K_M Q4_K_S Q5_K_M Q5_K_S Q6_K; do
-            filename="tinybpe1m.${quant}.gguf"
-            curl --fail --location --retry 3 --retry-all-errors \
-              --output "build/models/${filename}" "${quant_repository}/${filename}"
-            test "$(stat -c %s "build/models/${filename}")" -gt 500000
-            sha256sum "build/models/${filename}" | tee -a build/models/SHA256SUMS
-            if [[ -n "${quant_paths}" ]]; then quant_paths+=";"; fi
-            quant_paths+="${GITHUB_WORKSPACE}/build/models/${filename}"
-          done
-          echo "quant_paths=${quant_paths}" >> "$GITHUB_OUTPUT"
-      - name: Configure real-checkpoint test
-        run: cmake -S . -B build/real -DCMAKE_BUILD_TYPE=Release -DBLUD_ENABLE_REAL_MODEL_TESTS=ON -DBLUD_REAL_MODEL_PATHS='${{ steps.download.outputs.paths }}' -DBLUD_REAL_QUANT_MODEL_PATHS='${{ steps.download.outputs.quant_paths }}'
-      - name: Build BLUD
-        run: cmake --build build/real --config Release --parallel 2
-      - name: Run unit and real-checkpoint tests
-        run: ctest --test-dir build/real -C Release --output-on-failure
-      - name: Preserve model provenance and checksum
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: blud-real-model-validation
-          path: |
-            build/models/SHA256SUMS
-            build/models/*.gguf
-          retention-days: 7

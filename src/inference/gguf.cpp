@@ -2,12 +2,48 @@
 #include <algorithm>
 #include <bit>
 #include <cstring>
-#include <fstream>
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 #include <limits>
 #include <set>
 #include <type_traits>
 
 namespace blud::inference {
+
+struct GgufFile::Mapping {
+#if defined(_WIN32)
+ HANDLE file{INVALID_HANDLE_VALUE};
+ HANDLE mapping{nullptr};
+ void* view{nullptr};
+ ~Mapping() {
+  if(view) UnmapViewOfFile(view);
+  if(mapping) CloseHandle(mapping);
+  if(file!=INVALID_HANDLE_VALUE) CloseHandle(file);
+ }
+#else
+ int fd{-1};
+ void* view{MAP_FAILED};
+ std::size_t size{0};
+ ~Mapping() {
+  if(view!=MAP_FAILED) munmap(view,size);
+  if(fd>=0) close(fd);
+ }
+#endif
+};
+
+GgufFile::GgufFile()=default;
+GgufFile::~GgufFile()=default;
+GgufFile::GgufFile(GgufFile&&) noexcept=default;
+GgufFile& GgufFile::operator=(GgufFile&&) noexcept=default;
 namespace {
 class Reader {
 public:
@@ -105,14 +141,39 @@ std::uint64_t GgufTensorInfo::element_count() const noexcept {
 }
 Result<GgufFile> GgufFile::open(const std::filesystem::path& path) {
  try {
-  std::ifstream in(path,std::ios::binary|std::ios::ate);
-  if(!in) return Result<GgufFile>::failure("gguf_open_failed","Cannot open model file: "+path.string());
-  const auto end=in.tellg();
-  if(end<0 || static_cast<std::uint64_t>(end)>std::numeric_limits<std::size_t>::max())
-   return Result<GgufFile>::failure("gguf_file_size","Model file is too large for this process");
-  GgufFile model; model.file_data_.resize(static_cast<std::size_t>(end)); in.seekg(0);
-  if(!model.file_data_.empty() && !in.read(reinterpret_cast<char*>(model.file_data_.data()),static_cast<std::streamsize>(model.file_data_.size())))
-   return Result<GgufFile>::failure("gguf_read_failed","Unable to read complete model file");
+  GgufFile model;
+  model.mapping_=std::make_unique<Mapping>();
+#if defined(_WIN32)
+  model.mapping_->file=CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+  if(model.mapping_->file==INVALID_HANDLE_VALUE)
+   return Result<GgufFile>::failure("gguf_open_failed","Cannot open model file: "+path.string());
+  LARGE_INTEGER file_size{};
+  if(!GetFileSizeEx(model.mapping_->file,&file_size)||file_size.QuadPart<=0||
+     static_cast<unsigned long long>(file_size.QuadPart)>std::numeric_limits<std::size_t>::max())
+   return Result<GgufFile>::failure("gguf_file_size","Invalid or unsupported model file size");
+  model.mapping_->mapping=CreateFileMappingW(model.mapping_->file,nullptr,PAGE_READONLY,0,0,nullptr);
+  if(!model.mapping_->mapping)
+   return Result<GgufFile>::failure("gguf_map_failed","Unable to create read-only model mapping");
+  model.mapping_->view=MapViewOfFile(model.mapping_->mapping,FILE_MAP_READ,0,0,0);
+  if(!model.mapping_->view)
+   return Result<GgufFile>::failure("gguf_map_failed","Unable to map model file into memory");
+  model.file_data_=std::span<const std::byte>(
+   static_cast<const std::byte*>(model.mapping_->view),static_cast<std::size_t>(file_size.QuadPart));
+#else
+  model.mapping_->fd=::open(path.c_str(),O_RDONLY);
+  if(model.mapping_->fd<0)
+   return Result<GgufFile>::failure("gguf_open_failed","Cannot open model file: "+path.string());
+  struct stat file_stat{};
+  if(fstat(model.mapping_->fd,&file_stat)!=0||file_stat.st_size<=0||
+     static_cast<std::uintmax_t>(file_stat.st_size)>std::numeric_limits<std::size_t>::max())
+   return Result<GgufFile>::failure("gguf_file_size","Invalid or unsupported model file size");
+  model.mapping_->size=static_cast<std::size_t>(file_stat.st_size);
+  model.mapping_->view=mmap(nullptr,model.mapping_->size,PROT_READ,MAP_PRIVATE,model.mapping_->fd,0);
+  if(model.mapping_->view==MAP_FAILED)
+   return Result<GgufFile>::failure("gguf_map_failed","Unable to map model file into memory");
+  model.file_data_=std::span<const std::byte>(
+   static_cast<const std::byte*>(model.mapping_->view),model.mapping_->size);
+#endif
   Reader r(model.file_data_);
   std::uint32_t magic{},version{}; std::uint64_t tensor_count{},metadata_count{};
   if(!r.read(magic)||magic!=0x46554747U) return Result<GgufFile>::failure("gguf_magic","File does not have GGUF magic");
@@ -177,18 +238,23 @@ const std::vector<GgufValue>* GgufFile::array(const std::string& key) const noex
 const GgufTensorInfo* GgufFile::tensor(const std::string& name) const noexcept {
  const auto it=tensors_.find(name); return it==tensors_.end()?nullptr:&it->second;
 }
-Result<std::vector<std::byte>> GgufFile::tensor_bytes(const std::string& name) const {
+Result<std::span<const std::byte>> GgufFile::tensor_data(const std::string& name) const {
  const auto* info=tensor(name);
- if(!info) return Result<std::vector<std::byte>>::failure("tensor_not_found","Tensor not found: "+name);
+ if(!info) return Result<std::span<const std::byte>>::failure("tensor_not_found","Tensor not found: "+name);
  const auto begin=static_cast<std::size_t>(data_offset_+info->offset);
- std::vector<std::byte> copy(file_data_.begin()+static_cast<std::ptrdiff_t>(begin),file_data_.begin()+static_cast<std::ptrdiff_t>(begin+info->byte_size));
- return Result<std::vector<std::byte>>::success(std::move(copy));
+ return Result<std::span<const std::byte>>::success(file_data_.subspan(begin,static_cast<std::size_t>(info->byte_size)));
+}
+Result<std::vector<std::byte>> GgufFile::tensor_bytes(const std::string& name) const {
+ auto view=tensor_data(name);
+ if(!view) return Result<std::vector<std::byte>>::failure(view.error().code,view.error().message);
+ return Result<std::vector<std::byte>>::success(
+  std::vector<std::byte>(view.value().begin(),view.value().end()));
 }
 Result<std::vector<float>> GgufFile::tensor_f32(const std::string& name) const {
  const auto* info=tensor(name);
  if(!info) return Result<std::vector<float>>::failure("tensor_not_found","Tensor not found: "+name);
- auto raw=tensor_bytes(name); if(!raw) return Result<std::vector<float>>::failure(raw.error().code,raw.error().message);
- const auto& bytes=raw.value(); const auto count=static_cast<std::size_t>(info->element_count());
+ auto raw=tensor_data(name); if(!raw) return Result<std::vector<float>>::failure(raw.error().code,raw.error().message);
+ const auto bytes=raw.value(); const auto count=static_cast<std::size_t>(info->element_count());
  std::vector<float> output(count);
  const auto* p=bytes.data();
  switch(info->type) {

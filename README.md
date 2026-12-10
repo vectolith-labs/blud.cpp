@@ -44,3 +44,7 @@ The implementation is still under active development and is not yet production-c
 ## Runtime security
 
 Tool arguments are untrusted and must be validated by each tool. Approval-required tools are denied unless an application-supplied policy authorizes them. Run untrusted tools in an OS-level sandbox outside this core library.
+
+## License
+
+MIT. See [LICENSE](LICENSE). Third-party attributions are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

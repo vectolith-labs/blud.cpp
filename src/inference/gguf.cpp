@@ -109,6 +109,9 @@ bool block_layout(GgmlType type,BlockLayout& b) {
   case GgmlType::q5_1: b={32,24}; return true;
   case GgmlType::q8_0: b={32,34}; return true;
   case GgmlType::iq4_nl: b={32,18}; return true;
+  case GgmlType::iq4_xs: b={256,140}; return true;
+  case GgmlType::tq1_0: b={256,54}; return true;
+  case GgmlType::tq2_0: b={256,66}; return true;
   case GgmlType::q2_k: b={256,84}; return true;
   case GgmlType::q3_k: b={256,110}; return true;
   case GgmlType::q4_k: b={256,144}; return true;
@@ -182,6 +185,53 @@ void decode_quant_block(GgmlType type,const std::byte* b,float* output) {
    const auto packed=std::to_integer<unsigned char>(b[2+i]);
    output[i]=d*static_cast<float>(values[packed&15U]);
    output[i+16]=d*static_cast<float>(values[packed>>4U]);
+  }
+ } else if(type==GgmlType::iq4_xs) {
+  constexpr std::array<std::int8_t,16> values{-127,-104,-83,-65,-49,-35,-22,-10,1,13,25,38,53,69,89,113};
+  const auto scales_h=static_cast<std::uint16_t>(std::to_integer<unsigned char>(b[2])|
+   (static_cast<std::uint16_t>(std::to_integer<unsigned char>(b[3]))<<8U));
+  const auto* scales_l=reinterpret_cast<const std::uint8_t*>(b+4);
+  const auto* qs=reinterpret_cast<const std::uint8_t*>(b+12);
+  for(unsigned ib=0;ib<8;++ib) {
+   const int scale=((scales_l[ib/2]>>(4U*(ib%2)))&15U)|(((scales_h>>(2U*ib))&3U)<<4U);
+   const float dl=d*static_cast<float>(scale-32);
+   for(unsigned j=0;j<16;++j) {
+    output[ib*32U+j]=dl*static_cast<float>(values[qs[ib*16U+j]&15U]);
+    output[ib*32U+j+16U]=dl*static_cast<float>(values[qs[ib*16U+j]>>4U]);
+   }
+  }
+ } else if(type==GgmlType::tq1_0) {
+  constexpr std::array<unsigned,6> pow3{1,3,9,27,81,243};
+  const auto* qs=reinterpret_cast<const std::uint8_t*>(b);
+  const auto* qh=qs+48;
+  const float scale=read_half(b+52);
+  std::size_t out=0;
+  for(unsigned j=0;j<32;j+=32) {
+   for(unsigned n=0;n<5;++n) for(unsigned m=0;m<32;++m) {
+    const auto q=static_cast<std::uint8_t>(qs[j+m]*pow3[n]);
+    const auto xi=(static_cast<unsigned>(q)*3U)>>8U;
+    output[out++]=(static_cast<float>(xi)-1.0f)*scale;
+   }
+  }
+  for(unsigned j=32;j<48;j+=16) {
+   for(unsigned n=0;n<5;++n) for(unsigned m=0;m<16;++m) {
+    const auto q=static_cast<std::uint8_t>(qs[j+m]*pow3[n]);
+    const auto xi=(static_cast<unsigned>(q)*3U)>>8U;
+    output[out++]=(static_cast<float>(xi)-1.0f)*scale;
+   }
+  }
+  for(unsigned n=0;n<4;++n) for(unsigned j=0;j<4;++j) {
+   const auto q=static_cast<std::uint8_t>(qh[j]*pow3[n]);
+   const auto xi=(static_cast<unsigned>(q)*3U)>>8U;
+   output[out++]=(static_cast<float>(xi)-1.0f)*scale;
+  }
+ } else if(type==GgmlType::tq2_0) {
+  const auto* qs=reinterpret_cast<const std::uint8_t*>(b);
+  const float scale=read_half(b+64);
+  std::size_t out=0;
+  for(unsigned j=0;j<64;j+=32) for(unsigned l=0;l<4;++l) for(unsigned m=0;m<32;++m) {
+   const int q=(qs[j+m]>>(l*2U))&3U;
+   output[out++]=static_cast<float>(q-1)*scale;
   }
  } else if(type==GgmlType::q2_k) {
   const float d_all=read_half(b+80),min_all=read_half(b+82);
@@ -494,6 +544,9 @@ Result<std::vector<float>> GgufFile::tensor_f32(const std::string& name) const {
   case GgmlType::q5_1:
   case GgmlType::q8_0:
   case GgmlType::iq4_nl:
+  case GgmlType::iq4_xs:
+  case GgmlType::tq1_0:
+  case GgmlType::tq2_0:
   case GgmlType::q2_k:
   case GgmlType::q3_k:
   case GgmlType::q4_k:

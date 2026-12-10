@@ -34,7 +34,7 @@ public:
 
 private:
     struct LayerWeights {
-        std::vector<float> attention_norm, ffn_norm;
+        std::vector<float> attention_norm, ffn_norm, query_norm, key_norm;
         std::string query, key, value, attention_output;
         std::string ffn_gate, ffn_up, ffn_down;
     };

@@ -110,6 +110,97 @@ std::string pair_key(std::string_view left,std::string_view right) {
  std::string key; key.reserve(left.size()+right.size()+1);
  key.append(left); key.push_back('\0'); key.append(right); return key;
 }
+bool unicode_space(std::uint32_t cp) {
+ return cp==9||cp==10||cp==11||cp==12||cp==13||cp==32||cp==0x85||cp==0xa0||
+  cp==0x1680||(cp>=0x2000&&cp<=0x200a)||cp==0x2028||cp==0x2029||cp==0x202f||
+  cp==0x205f||cp==0x3000;
+}
+bool unicode_digit(std::uint32_t cp) {
+ return (cp>='0'&&cp<='9')||(cp>=0x660&&cp<=0x669)||(cp>=0x6f0&&cp<=0x6f9)||
+  (cp>=0x966&&cp<=0x96f)||(cp>=0xff10&&cp<=0xff19);
+}
+bool unicode_punctuation(std::uint32_t cp) {
+ if(cp<128) return (cp>=33&&cp<=47)||(cp>=58&&cp<=64)||(cp>=91&&cp<=96)||(cp>=123&&cp<=126);
+ return (cp>=0x2000&&cp<=0x206f)||(cp>=0x2e00&&cp<=0x2e7f)||
+  (cp>=0x3001&&cp<=0x303f)||(cp>=0xfe10&&cp<=0xfe1f)||
+  (cp>=0xfe30&&cp<=0xfe4f)||(cp>=0xff01&&cp<=0xff0f)||
+  (cp>=0xff1a&&cp<=0xff20)||(cp>=0xff3b&&cp<=0xff40)||
+  (cp>=0xff5b&&cp<=0xff65)||(cp>=0x1f000&&cp<=0x1faff);
+}
+enum class PreTokenClass { letters, numbers, other };
+PreTokenClass pretoken_class(std::uint32_t cp) {
+ if(unicode_digit(cp)) return PreTokenClass::numbers;
+ if(unicode_space(cp)) return PreTokenClass::other;
+ if(unicode_punctuation(cp)) return PreTokenClass::other;
+ if((cp>='A'&&cp<='Z')||(cp>='a'&&cp<='z')||cp>=0x80) return PreTokenClass::letters;
+ return PreTokenClass::other;
+}
+std::vector<std::string_view> gpt2_pretokenize(std::string_view text) {
+ std::vector<std::string_view> pieces;
+ std::size_t position=0;
+ constexpr std::array<std::string_view,7> contractions{"'re","'ve","'ll","'s","'t","'m","'d"};
+ while(position<text.size()) {
+  bool contraction=false;
+  if(text[position]=='\\'') {
+   for(const auto suffix:contractions) {
+    if(position+suffix.size()<=text.size()) {
+     bool equal=true;
+     for(std::size_t i=0;i<suffix.size();++i)
+      if(static_cast<char>(std::tolower(static_cast<unsigned char>(text[position+i])))!=suffix[i]) { equal=false; break; }
+     if(equal) { pieces.push_back(text.substr(position,suffix.size())); position+=suffix.size(); contraction=true; break; }
+    }
+   }
+  }
+  if(contraction) continue;
+  auto peek=[&](std::size_t at,std::uint32_t& cp,std::size_t& next) {
+   next=at; return next_utf8(text,next,cp);
+  };
+  std::uint32_t cp{}; std::size_t next{};
+  peek(position,cp,next);
+  if(unicode_space(cp)) {
+   const auto start=position;
+   std::size_t scan=position;
+   while(scan<text.size()) {
+    std::uint32_t current{}; std::size_t after{};
+    peek(scan,current,after);
+    if(!unicode_space(current)) break;
+    scan=after;
+   }
+   const auto run=scan-position;
+   if(scan<text.size()&&run>1&&text[scan-1]==' ') {
+    pieces.push_back(text.substr(position,run-1));
+    position=scan-1;
+   } else if(scan<text.size()&&run==1&&cp==' ') {
+    position=next;
+    std::uint32_t following{}; std::size_t after{};
+    peek(position,following,after);
+    const auto kind=pretoken_class(following);
+    while(position<text.size()) {
+     std::uint32_t current{}; std::size_t current_after{};
+     peek(position,current,current_after);
+     if(pretoken_class(current)!=kind||unicode_space(current)) break;
+     position=current_after;
+    }
+    pieces.push_back(text.substr(start,position-start));
+   } else {
+    pieces.push_back(text.substr(position,run));
+    position=scan;
+   }
+   continue;
+  }
+  const auto start=position;
+  const auto kind=pretoken_class(cp);
+  position=next;
+  while(position<text.size()) {
+   std::uint32_t current{}; std::size_t after{};
+   peek(position,current,after);
+   if(unicode_space(current)||pretoken_class(current)!=kind) break;
+   position=after;
+  }
+  pieces.push_back(text.substr(start,position-start));
+ }
+ return pieces;
+}
 }
 Result<SentencePieceTokenizer> SentencePieceTokenizer::from_gguf(const GgufFile& model) {
  const auto model_it=model.metadata().find("tokenizer.ggml.model");
@@ -196,34 +287,35 @@ Result<std::vector<std::int32_t>> SentencePieceTokenizer::encode_bpe(std::string
  std::vector<std::int32_t> ids;
  if(add_bos&&bos_id_>=0) ids.push_back(bos_id_);
  const auto encode_segment=[&](std::string_view segment)->Result<void> {
-  if(segment.empty()) return Result<void>::success();
-  const auto encoded=encode_gpt2_bytes(segment);
-  std::vector<std::string> pieces;
-  std::size_t position=0;
-  while(position<encoded.size()) {
-   const auto begin=position; std::uint32_t cp{};
-   next_utf8(encoded,position,cp);
-   pieces.emplace_back(encoded.substr(begin,position-begin));
-  }
-  while(pieces.size()>1) {
-   std::uint32_t best_rank=std::numeric_limits<std::uint32_t>::max();
-   std::size_t best_index=pieces.size();
-   for(std::size_t i=0;i+1<pieces.size();++i) {
-    const auto found=merge_ranks_.find(pair_key(pieces[i],pieces[i+1]));
-    if(found!=merge_ranks_.end()&&found->second<best_rank) {
-     best_rank=found->second; best_index=i;
-    }
+  for(const auto pretoken:gpt2_pretokenize(segment)) {
+   const auto encoded=encode_gpt2_bytes(pretoken);
+   std::vector<std::string> pieces;
+   std::size_t position=0;
+   while(position<encoded.size()) {
+    const auto begin=position; std::uint32_t cp{};
+    next_utf8(encoded,position,cp);
+    pieces.emplace_back(encoded.substr(begin,position-begin));
    }
-   if(best_index==pieces.size()) break;
-   const auto merged=pieces[best_index]+pieces[best_index+1];
-   pieces[best_index]=merged;
-   pieces.erase(pieces.begin()+static_cast<std::ptrdiff_t>(best_index+1));
-  }
-  for(const auto& piece:pieces) {
-   const auto found=token_to_id_.find(piece);
-   if(found==token_to_id_.end())
-    return Result<void>::failure("tokenizer_bpe_token_missing","BPE output piece is absent from the GGUF vocabulary");
-   ids.push_back(found->second);
+   while(pieces.size()>1) {
+    std::uint32_t best_rank=std::numeric_limits<std::uint32_t>::max();
+    std::size_t best_index=pieces.size();
+    for(std::size_t i=0;i+1<pieces.size();++i) {
+     const auto found=merge_ranks_.find(pair_key(pieces[i],pieces[i+1]));
+     if(found!=merge_ranks_.end()&&found->second<best_rank) {
+      best_rank=found->second; best_index=i;
+     }
+    }
+    if(best_index==pieces.size()) break;
+    const auto merged=pieces[best_index]+pieces[best_index+1];
+    pieces[best_index]=merged;
+    pieces.erase(pieces.begin()+static_cast<std::ptrdiff_t>(best_index+1));
+   }
+   for(const auto& piece:pieces) {
+    const auto found=token_to_id_.find(piece);
+    if(found==token_to_id_.end())
+     return Result<void>::failure("tokenizer_bpe_token_missing","BPE output piece is absent from the GGUF vocabulary");
+    ids.push_back(found->second);
+   }
   }
   return Result<void>::success();
  };

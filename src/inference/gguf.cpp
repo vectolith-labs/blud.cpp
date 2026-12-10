@@ -109,6 +109,7 @@ bool block_layout(GgmlType type,BlockLayout& b) {
   case GgmlType::q5_0: b={32,22}; return true;
   case GgmlType::q5_1: b={32,24}; return true;
   case GgmlType::q8_0: b={32,34}; return true;
+  case GgmlType::q8_k: b={256,292}; return true;
   case GgmlType::iq3_xxs: b={256,98}; return true;
   case GgmlType::iq3_s: b={256,110}; return true;
   case GgmlType::iq4_nl: b={32,18}; return true;
@@ -153,6 +154,12 @@ float read_bfloat16(const std::byte* p) {
  const std::uint32_t bits=static_cast<std::uint32_t>(h)<<16U;
  float value{}; std::memcpy(&value,&bits,4); return value;
 }
+float read_float32(const std::byte* p) {
+ std::uint32_t bits{}; std::memcpy(&bits,p,4);
+ if constexpr(std::endian::native==std::endian::big)
+  bits=((bits&0x000000ffU)<<24U)|((bits&0x0000ff00U)<<8U)|((bits&0x00ff0000U)>>8U)|((bits&0xff000000U)>>24U);
+ float value{}; std::memcpy(&value,&bits,4); return value;
+}
 void decode_quant_block(GgmlType type,const std::byte* b,float* output) {
  constexpr std::size_t block=32;
  const bool q4=type==GgmlType::q4_0||type==GgmlType::q4_1;
@@ -182,6 +189,10 @@ void decode_quant_block(GgmlType type,const std::byte* b,float* output) {
  } else if(type==GgmlType::q8_0) {
   for(std::size_t i=0;i<block;++i)
    output[i]=d*static_cast<float>(static_cast<std::int8_t>(std::to_integer<unsigned char>(b[2+i])));
+ } else if(type==GgmlType::q8_k) {
+  const float scale=read_float32(b);
+  for(std::size_t i=0;i<256;++i)
+   output[i]=scale*static_cast<float>(static_cast<std::int8_t>(std::to_integer<unsigned char>(b[4+i])));
  } else if(type==GgmlType::iq4_nl) {
   constexpr std::array<std::int8_t,16> values{-127,-104,-83,-65,-49,-35,-22,-10,1,13,25,38,53,69,89,113};
   for(std::size_t i=0;i<16;++i) {
@@ -607,6 +618,7 @@ Result<std::vector<float>> GgufFile::tensor_f32(const std::string& name) const {
   case GgmlType::q5_0:
   case GgmlType::q5_1:
   case GgmlType::q8_0:
+  case GgmlType::q8_k:
   case GgmlType::iq3_xxs:
   case GgmlType::iq3_s:
   case GgmlType::iq4_nl:

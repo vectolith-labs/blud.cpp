@@ -42,6 +42,13 @@ const ToolDefinition* ToolRegistry::find(const std::string& name) const {
     const auto it = tools_.find(name);
     return it == tools_.end() ? nullptr : &it->second;
 }
+std::vector<ToolDescriptor> ToolRegistry::describe() const {
+    std::vector<ToolDescriptor> descriptions;
+    descriptions.reserve(tools_.size());
+    for (const auto& [name, tool] : tools_)
+        descriptions.push_back({name, tool.description, tool.requires_approval});
+    return descriptions;
+}
 
 Result<std::vector<Message>> InMemoryStore::load(const std::string& id) {
     std::lock_guard lock(mutex_);
@@ -121,7 +128,22 @@ Result<AgentResponse> Agent::run(const std::string& session, const std::string& 
 
     auto loaded = memory_->load(session);
     if (!loaded) return Result<AgentResponse>::failure(loaded.error().code, loaded.error().message);
-    std::vector<Message> transcript{{MessageRole::system, config_.system_prompt, {}, {}, {}}};
+    std::string system_prompt = config_.system_prompt;
+    const auto available_tools = tools_->describe();
+    if (!available_tools.empty()) {
+        system_prompt += "\n\nAvailable BLUD tools:\n";
+        for (const auto& tool : available_tools) {
+            system_prompt += "- " + tool.name + ": " + tool.description;
+            system_prompt += tool.requires_approval ? " (requires explicit approval)\n" : " (pre-authorized by policy)\n";
+        }
+        system_prompt +=
+            "\nTo request a tool, emit exactly this block and nothing else in the block:\n"
+            "<blud:tool name=\"TOOL_NAME\">\n"
+            "JSON_ARGUMENTS\n"
+            "</blud:tool>\n"
+            "Do not claim a tool ran. BLUD validates the name, arguments and permission before execution.";
+    }
+    std::vector<Message> transcript{{MessageRole::system, system_prompt, {}, {}, {}}};
     transcript.insert(transcript.end(), loaded.value().begin(), loaded.value().end());
 
     Message user{MessageRole::user, input, {}, {}, {}};

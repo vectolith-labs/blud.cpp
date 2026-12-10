@@ -54,12 +54,17 @@ Result<void> CpuKernels::rope(std::span<float> values,std::size_t heads,
  std::size_t dimension,std::size_t position,float theta) {
  if(heads==0||dimension==0||dimension%2!=0||values.size()!=heads*dimension||!(theta>0.0f))
   return Result<void>::failure("kernel_shape","RoPE dimensions or theta are invalid");
- for(std::size_t h=0;h<heads;++h) for(std::size_t i=0;i<dimension;i+=2) {
-  const float frequency=1.0f/std::pow(theta,static_cast<float>(i)/static_cast<float>(dimension));
+ // Llama uses the NeoX/split-half layout: rotate the first and second
+ // halves of each head, rather than adjacent even/odd elements.
+ const auto half=dimension/2;
+ for(std::size_t h=0;h<heads;++h) for(std::size_t i=0;i<half;++i) {
+  const float frequency=1.0f/std::pow(theta,static_cast<float>(2*i)/static_cast<float>(dimension));
   const float angle=static_cast<float>(position)*frequency;
   const float c=std::cos(angle),s=std::sin(angle);
-  const auto index=h*dimension+i; const float x=values[index],y=values[index+1];
-  values[index]=x*c-y*s; values[index+1]=x*s+y*c;
+  const auto index=h*dimension+i;
+  const float x=values[index],y=values[index+half];
+  values[index]=x*c-y*s;
+  values[index+half]=x*s+y*c;
  }
  return Result<void>::success();
 }

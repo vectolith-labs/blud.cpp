@@ -76,7 +76,10 @@ bool block_layout(GgmlType type,BlockLayout& b) {
 bool tensor_size(const GgufTensorInfo& t,std::uint64_t& bytes) {
  BlockLayout b{}; if(!block_layout(t.type,b)) return false;
  const auto n=t.element_count();
- if(n%b.elements!=0 || n/b.elements>std::numeric_limits<std::uint64_t>::max()/b.bytes) return false;
+ // GGML quantization blocks are laid out independently per row. Checking only
+ // the total element count can accept malformed shapes whose rows split blocks.
+ if(t.dimensions.empty() || t.dimensions.front()%b.elements!=0 ||
+    n%b.elements!=0 || n/b.elements>std::numeric_limits<std::uint64_t>::max()/b.bytes) return false;
  bytes=(n/b.elements)*b.bytes; return true;
 }
 float half_to_float(std::uint16_t h) {
@@ -217,7 +220,7 @@ Result<std::vector<float>> GgufFile::tensor_f32(const std::string& name) const {
     } else if(q5) {
      const auto* high=b+qs_offset; const auto* low=high+4;
      for(std::size_t i=0;i<16;++i) {
-      const auto mask=static_cast<unsigned char>(1U<<i);
+      const auto mask=static_cast<unsigned char>(1U<<(i%8U));
       const auto lo=std::to_integer<unsigned char>(low[i]);
       const int qlo=static_cast<int>(lo&15U), qhi=static_cast<int>(lo>>4U);
       const int a=qlo+((std::to_integer<unsigned char>(high[i/8])&mask)?16:0);

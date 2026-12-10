@@ -185,6 +185,19 @@ Result<std::vector<float>> LlamaCpuProvider::forward(std::int32_t token,std::siz
 Result<GenerationResponse> LlamaCpuProvider::generate(const GenerationRequest& request) {
  if(request.messages.empty()||request.max_tokens==0)
   return Result<GenerationResponse>::failure("generation_request_invalid","At least one message and a positive token limit are required");
+ const auto check_cancelled=[&]() -> Result<void> {
+  try {
+   if(request.cancelled&&request.cancelled())
+    return Result<void>::failure("generation_cancelled","Generation was cancelled");
+  } catch(const std::exception& error) {
+   return Result<void>::failure("cancellation_callback_exception",error.what());
+  } catch(...) {
+   return Result<void>::failure("cancellation_callback_exception","Cancellation callback threw a non-standard exception");
+  }
+  return Result<void>::success();
+ };
+ auto cancellation=check_cancelled();
+ if(!cancellation) return Result<GenerationResponse>::failure(cancellation.error().code,cancellation.error().message);
  // Base Llama checkpoints expect a completion prefix, not invented role labels.
  // Chat-specific formatting belongs in a model-template layer.
  std::ostringstream prompt;
@@ -199,6 +212,8 @@ Result<GenerationResponse> LlamaCpuProvider::generate(const GenerationRequest& r
  std::vector<LayerCache> cache(layers_.size());
  std::vector<float> logits;
  for(std::size_t i=0;i<encoded.value().size();++i) {
+  cancellation=check_cancelled();
+  if(!cancellation) return Result<GenerationResponse>::failure(cancellation.error().code,cancellation.error().message);
   auto result=forward(encoded.value()[i],i,cache);
   if(!result) return Result<GenerationResponse>::failure(result.error().code,result.error().message);
   logits=result.take_value();
@@ -209,14 +224,29 @@ Result<GenerationResponse> LlamaCpuProvider::generate(const GenerationRequest& r
  std::vector<std::int32_t> generated;
  const auto limit=std::min<std::size_t>(request.max_tokens,config_.context_length-encoded.value().size());
  for(std::size_t i=0;i<limit;++i) {
+  cancellation=check_cancelled();
+  if(!cancellation) return Result<GenerationResponse>::failure(cancellation.error().code,cancellation.error().message);
   auto next=sampler.sample(logits,generated);
   if(!next) return Result<GenerationResponse>::failure(next.error().code,next.error().message);
   if(next.value()==tokenizer_.eos_id()) break;
   generated.push_back(next.value());
+  auto partial=tokenizer_.decode(generated);
+  if(!partial) return Result<GenerationResponse>::failure(partial.error().code,partial.error().message);
+  if(request.on_partial) {
+   try {
+    request.on_partial(partial.value());
+   } catch(const std::exception& error) {
+    return Result<GenerationResponse>::failure("stream_callback_exception",error.what());
+   } catch(...) {
+    return Result<GenerationResponse>::failure("stream_callback_exception","Streaming callback threw a non-standard exception");
+   }
+  }
   auto result=forward(next.value(),encoded.value().size()+i,cache);
   if(!result) return Result<GenerationResponse>::failure(result.error().code,result.error().message);
   logits=result.take_value();
  }
+ cancellation=check_cancelled();
+ if(!cancellation) return Result<GenerationResponse>::failure(cancellation.error().code,cancellation.error().message);
  auto decoded=tokenizer_.decode(generated);
  if(!decoded) return Result<GenerationResponse>::failure(decoded.error().code,decoded.error().message);
  return Result<GenerationResponse>::success({decoded.take_value(),{},true});

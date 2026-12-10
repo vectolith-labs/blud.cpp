@@ -141,7 +141,7 @@ std::vector<std::string_view> gpt2_pretokenize(std::string_view text) {
  constexpr std::array<std::string_view,7> contractions{"'re","'ve","'ll","'s","'t","'m","'d"};
  while(position<text.size()) {
   bool contraction=false;
-  if(text[position]=='\\'') {
+  if(text[position]=='\'') {
    for(const auto suffix:contractions) {
     if(position+suffix.size()<=text.size()) {
      bool equal=true;

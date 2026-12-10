@@ -106,9 +106,20 @@ int main(int argc,char** argv) {
    (*std::get_if<std::string>(&tokenizer_model->second)=="gpt2"||
     *std::get_if<std::string>(&tokenizer_model->second)=="bpe"||
     *std::get_if<std::string>(&tokenizer_model->second)=="llama-bpe");
+  const bool instruct_model=model_path.filename().string().find("Instruct")!=std::string::npos;
+  if(instruct_model) {
+   const auto chat_template=gguf.value().metadata().find("tokenizer.chat_template");
+   if(chat_template==gguf.value().metadata().end()||
+      !std::get_if<std::string>(&chat_template->second)||
+      std::get<std::string>(chat_template->second).find("<|im_start|>")==std::string::npos) {
+    std::cerr<<"real instruct checkpoint is missing its expected ChatML template metadata\n";
+    return 1;
+   }
+   request.messages.push_back({blud::MessageRole::system,"You are a helpful assistant.",{}, {}, {}});
+  }
   request.messages.push_back({blud::MessageRole::user,
    byte_bpe?"The quick brown fox jumps over the lazy dog.":"Once upon a time, there was a little girl named Lily.",{}, {}, {}});
-  request.max_tokens=24;
+  request.max_tokens=dimension>288?8:24;
   request.temperature=0.0;
   std::size_t partial_count=0;
   std::string last_partial;

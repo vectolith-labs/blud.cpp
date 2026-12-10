@@ -405,7 +405,7 @@ Result<std::vector<float>> GgufFile::tensor_row(const std::string& name,std::siz
   BlockLayout layout{};
   if(!block_layout(info->type,layout)||columns%layout.elements!=0)
    return Result<std::vector<float>>::failure("tensor_type_unsupported","Unsupported tensor type for row decoding");
-  std::array<float,32> decoded{};
+  std::array<float,256> decoded{};
   for(std::size_t base=0;base<columns;base+=layout.elements) {
    decode_quant_block(info->type,p+(base/layout.elements)*layout.bytes,decoded.data());
    std::copy_n(decoded.data(),layout.elements,output.data()+base);
@@ -470,38 +470,17 @@ Result<std::vector<float>> GgufFile::tensor_f32(const std::string& name) const {
   case GgmlType::q4_1:
   case GgmlType::q5_0:
   case GgmlType::q5_1:
-  case GgmlType::q8_0: {
-   constexpr std::size_t block=32;
-   const bool q4=info->type==GgmlType::q4_0||info->type==GgmlType::q4_1;
-   const bool q5=info->type==GgmlType::q5_0||info->type==GgmlType::q5_1;
-   const bool affine=info->type==GgmlType::q4_1||info->type==GgmlType::q5_1;
-   const std::size_t block_bytes=info->type==GgmlType::q4_0?18:info->type==GgmlType::q4_1?20:info->type==GgmlType::q5_0?22:info->type==GgmlType::q5_1?24:34;
-   for(std::size_t base=0;base<count;base+=block) {
-    const auto* b=p+(base/block)*block_bytes;
-    const float d=read_half(b), m=affine?read_half(b+2):0.0f;
-    const std::size_t qs_offset=affine?4:2;
-    if(q4) {
-     for(std::size_t i=0;i<16;++i) {
-      const auto packed=std::to_integer<unsigned char>(b[qs_offset+i]);
-      output[base+i]=d*static_cast<float>(packed&15U)+(affine?m:-8.0f*d);
-      output[base+i+16]=d*static_cast<float>(packed>>4U)+(affine?m:-8.0f*d);
-     }
-    } else if(q5) {
-     const auto* high=b+qs_offset; const auto* low=high+4;
-     for(std::size_t i=0;i<16;++i) {
-      const auto mask=static_cast<unsigned char>(1U<<(i%8U));
-      const auto lo=std::to_integer<unsigned char>(low[i]);
-      const int qlo=static_cast<int>(lo&15U), qhi=static_cast<int>(lo>>4U);
-      const int a=qlo+((std::to_integer<unsigned char>(high[i/8])&mask)?16:0);
-      const int c=qhi+((std::to_integer<unsigned char>(high[i/8+2])&mask)?16:0);
-      output[base+i]=d*static_cast<float>(a)+(affine?m:-16.0f*d);
-      output[base+i+16]=d*static_cast<float>(c)+(affine?m:-16.0f*d);
-     }
-    } else {
-     const auto* qs=b+2;
-     for(std::size_t i=0;i<32;++i) output[base+i]=d*static_cast<float>(static_cast<std::int8_t>(std::to_integer<unsigned char>(qs[i])));
-    }
-   }
+  case GgmlType::q8_0:
+  case GgmlType::q2_k:
+  case GgmlType::q3_k:
+  case GgmlType::q4_k:
+  case GgmlType::q5_k:
+  case GgmlType::q6_k: {
+   BlockLayout layout{};
+   if(!block_layout(info->type,layout))
+    return Result<std::vector<float>>::failure("tensor_type_unsupported","Unsupported tensor type for FP32 decoding");
+   for(std::size_t base=0;base<count;base+=layout.elements)
+    decode_quant_block(info->type,p+(base/layout.elements)*layout.bytes,output.data()+base);
    break;
   }
  }

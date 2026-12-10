@@ -61,8 +61,21 @@ jobs:
           sha256sum "${instruct_file}" | tee -a build/models/SHA256SUMS
           paths+=";${GITHUB_WORKSPACE}/${instruct_file}"
           echo "paths=${paths}" >> "$GITHUB_OUTPUT"
+          quant_revision="8f3b949b1fb463628d9b8d2c6b0302667d828d8b"
+          quant_repository="https://huggingface.co/shibatch/tinybpe1m/resolve/${quant_revision}"
+          quant_paths=""
+          for quant in Q2_K Q3_K_M Q4_K_M Q5_K_M Q6_K; do
+            filename="tinybpe1m.${quant}.gguf"
+            curl --fail --location --retry 3 --retry-all-errors \
+              --output "build/models/${filename}" "${quant_repository}/${filename}"
+            test "$(stat -c %s "build/models/${filename}")" -gt 500000
+            sha256sum "build/models/${filename}" | tee -a build/models/SHA256SUMS
+            if [[ -n "${quant_paths}" ]]; then quant_paths+=";"; fi
+            quant_paths+="${GITHUB_WORKSPACE}/build/models/${filename}"
+          done
+          echo "quant_paths=${quant_paths}" >> "$GITHUB_OUTPUT"
       - name: Configure real-checkpoint test
-        run: cmake -S . -B build/real -DCMAKE_BUILD_TYPE=Release -DBLUD_ENABLE_REAL_MODEL_TESTS=ON -DBLUD_REAL_MODEL_PATHS='${{ steps.download.outputs.paths }}'
+        run: cmake -S . -B build/real -DCMAKE_BUILD_TYPE=Release -DBLUD_ENABLE_REAL_MODEL_TESTS=ON -DBLUD_REAL_MODEL_PATHS='${{ steps.download.outputs.paths }}' -DBLUD_REAL_QUANT_MODEL_PATHS='${{ steps.download.outputs.quant_paths }}'
       - name: Build BLUD
         run: cmake --build build/real --config Release --parallel 2
       - name: Run unit and real-checkpoint tests

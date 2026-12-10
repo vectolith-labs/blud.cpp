@@ -3,7 +3,7 @@ project(blud_cpp VERSION 0.8.0 DESCRIPTION "Native C++ agent runtime for BLUD" L
 option(BLUD_BUILD_TESTS "Build blud.cpp tests" ON)
 option(BLUD_BUILD_EXAMPLES "Build blud.cpp examples" ON)
 find_package(Threads REQUIRED)
-add_library(blud src/runtime.cpp src/tool_protocol.cpp src/durable_store.cpp src/inference/gguf.cpp src/inference/kernels.cpp src/inference/tokenizer.cpp src/inference/sampler.cpp src/inference/llama_cpu.cpp)
+add_library(blud src/runtime.cpp src/tool_protocol.cpp src/durable_store.cpp src/inference/gguf.cpp src/inference/kernels.cpp src/inference/tokenizer.cpp src/inference/sampler.cpp src/inference/cpu_inference.cpp)
 add_library(blud::blud ALIAS blud)
 target_compile_features(blud PUBLIC cxx_std_20)
 target_link_libraries(blud PUBLIC Threads::Threads)
@@ -25,3 +25,4 @@ include(GNUInstallDirs)
 install(TARGETS blud EXPORT bludTargets ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 install(EXPORT bludTargets NAMESPACE blud:: DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/blud)
+

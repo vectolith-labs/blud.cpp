@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(blud_cpp VERSION 0.7.0 DESCRIPTION "Native C++ agent runtime for BLUD" LANGUAGES CXX)
+project(blud_cpp VERSION 0.8.0 DESCRIPTION "Native C++ agent runtime for BLUD" LANGUAGES CXX)
 option(BLUD_BUILD_TESTS "Build blud.cpp tests" ON)
 option(BLUD_BUILD_EXAMPLES "Build blud.cpp examples" ON)
 add_library(blud src/runtime.cpp src/tool_protocol.cpp src/durable_store.cpp src/inference/gguf.cpp src/inference/kernels.cpp src/inference/tokenizer.cpp src/inference/sampler.cpp src/inference/llama_cpu.cpp)

@@ -64,7 +64,7 @@ jobs:
           quant_revision="8f3b949b1fb463628d9b8d2c6b0302667d828d8b"
           quant_repository="https://huggingface.co/shibatch/tinybpe1m/resolve/${quant_revision}"
           quant_paths=""
-          for quant in BF16 IQ4_NL Q2_K Q3_K_L Q3_K_M Q3_K_S Q4_K_M Q4_K_S Q5_K_M Q5_K_S Q6_K; do
+          for quant in BF16 IQ4_NL IQ4_XS TQ1_0 TQ2_0 Q2_K Q3_K_L Q3_K_M Q3_K_S Q4_K_M Q4_K_S Q5_K_M Q5_K_S Q6_K; do
             filename="tinybpe1m.${quant}.gguf"
             curl --fail --location --retry 3 --retry-all-errors \
               --output "build/models/${filename}" "${quant_repository}/${filename}"

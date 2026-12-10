@@ -40,6 +40,7 @@ private:
     };
     struct LayerCache {
         std::vector<float> keys, values;
+        std::size_t first_position{0};
     };
     LlamaCpuProvider() = default;
     Result<void> initialize(const GgufFile& model, SamplingConfig sampling);

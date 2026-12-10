@@ -20,6 +20,15 @@ This is a small integration fixture, not BLUD's production assistant model. It w
 - License: Apache-2.0
 - Architecture: Llama-family, 135M parameters; GPT-2 byte-level BPE tokenizer.
 
-The integration test must never use llama.cpp, Python, PyTorch, an inference server, or any other external runtime to execute either checkpoint: only BLUD's own C++ implementation is under test.
+A third fixture validates the model-provided ChatML template using SmolLM2-135M-Instruct:
 
-CI pins both distribution commits rather than downloading mutable `main`. It exercises each TinyLlama quantization and the SmolLM2 BPE checkpoint with BLUD's own tensor row, matrix-vector, tokenizer round-trip and generation paths, and records every downloaded file's SHA-256 in the workflow artifact for reproducibility and audit.
+- Model: [HuggingFaceTB/SmolLM2-135M-Instruct](https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct)
+- GGUF distribution: [tensorblock/SmolLM2-135M-Instruct-GGUF](https://huggingface.co/tensorblock/SmolLM2-135M-Instruct-GGUF)
+- Immutable distribution revision: `6def8eee21b3e712605f9eb83d05903385d2c556`
+- File: `SmolLM2-135M-Instruct-Q4_0.gguf`
+- License: Apache-2.0
+- Architecture: Llama-family, 135M parameters; GPT-2 byte-level BPE; ChatML message template.
+
+The integration test must never use llama.cpp, Python, PyTorch, an inference server, or any other external runtime to execute any checkpoint: only BLUD's own C++ implementation is under test.
+
+CI pins all distribution commits rather than downloading mutable `main`. It exercises each TinyLlama quantization, SmolLM2 BPE, and SmolLM2-Instruct ChatML using BLUD's own tensor row, matrix-vector, tokenizer round-trip, prompt formatting and generation paths, and records every downloaded file's SHA-256 in the workflow artifact for reproducibility and audit.

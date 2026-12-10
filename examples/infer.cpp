@@ -18,6 +18,11 @@ int main(int argc,char** argv) {
  request.messages.push_back({blud::MessageRole::user,std::move(prompt),{}, {}, {}});
  request.max_tokens=128;
  request.temperature=0.7;
+ std::string streamed;
+ request.on_partial=[&](std::string_view partial) {
+  if(partial.size()>streamed.size()) std::cout<<partial.substr(streamed.size())<<std::flush;
+  streamed.assign(partial);
+ };
  auto response=provider.value()->generate(request);
  if(!response) {
   std::cerr<<"Generation failed ["<<response.error().code<<"]: "<<response.error().message<<"\n";

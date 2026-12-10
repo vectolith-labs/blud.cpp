@@ -1,5 +1,6 @@
 #include "blud/inference/gguf.hpp"
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cstring>
 #if defined(_WIN32)

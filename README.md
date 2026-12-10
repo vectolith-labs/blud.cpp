@@ -2,7 +2,7 @@
 
 Native C++20 agent runtime and inference engine for BLUD.
 
-Version 0.4.0 adds a dependency-free GGUF reader and scalar CPU tensor kernels to the agent runtime. The inference layer is implemented in C++20 and does not call Python, PyTorch, llama.cpp, or an inference server.
+Version 0.5.0 contains BLUD's native C++20 agent runtime and an in-process Llama-family CPU inference path. The runtime, model loading, tokenizer, sampler, tensor operations, task execution, memory and tool policy belong to BLUD; this repository does not wrap or delegate inference to Python, PyTorch, llama.cpp, or a model server.
 
 ## Build
 
@@ -30,7 +30,7 @@ cmake --install build --prefix install
 - Dependency-free CPU kernels: matrix multiplication, RMSNorm, softmax, SiLU, elementwise add/multiply, rotary position embedding and argmax.
 - Provider-neutral runtime interface remains independent of inference implementation.
 
-This is the foundation, not yet a complete text-generation engine. The current reader loads the GGUF file into process memory. Streaming generation, GPT-2 BPE tokenization, model families beyond Llama and quantized formats beyond the listed set are still being implemented. The current CPU backend uses scalar kernels and expands supported quantized weights to float during model loading. It is a functional pure-C++ reference implementation and is not yet performance- or memory-equivalent to llama.cpp. The current SentencePiece tokenizer intentionally rejects unsupported tokenizer families rather than silently producing incorrect token IDs. The current scalar kernels prioritize correctness and portability over throughput; SIMD and accelerator backends are subsequent optimizations.
+The implementation is not yet production-complete or performance-equivalent to mature inference engines. GGUF files are currently read into process memory; supported quantized tensors are expanded to float during model initialization; the CPU kernels are scalar and single-threaded; generation is non-streaming; the tokenizer supports SentencePiece/llama vocabularies but not GPT-2 BPE; and only the Llama architecture is implemented. The CI model is a deterministic synthetic GGUF fixture, not a real pretrained checkpoint. These are explicit engineering limitations, not silently claimed capabilities. A real-checkpoint compatibility suite, memory-mapped tensor storage, direct quantized execution, broader GGML quantization, model-specific chat templates, cancellation-aware streaming, SIMD/threaded kernels and additional BLUD-owned architectures remain required before a production-readiness claim.
 
 ## Durable agent state
 

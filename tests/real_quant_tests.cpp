@@ -2,6 +2,8 @@
 #include <cmath>
 #include <filesystem>
 #include <iostream>
+#include <optional>
+#include <utility>
 #include <string>
 #include <vector>
 
@@ -9,6 +11,23 @@ int main(int argc,char** argv) {
  if(argc<2) {
   std::cerr<<"usage: blud_real_quant_tests <real-quantized.gguf> [..]\n";
   return 2;
+ }
+ std::optional<blud::inference::GgufFile> reference;
+ for(int arg=1;arg<argc;++arg) {
+  const std::filesystem::path path(argv[arg]);
+  if(path.filename().string().find("BF16")!=std::string::npos) {
+   auto loaded=blud::inference::GgufFile::open(path);
+   if(!loaded) {
+    std::cerr<<"BF16 reference GGUF parse failed: "<<loaded.error().message<<"\n";
+    return 1;
+   }
+   reference.emplace(std::move(loaded.value()));
+   break;
+  }
+ }
+ if(!reference) {
+  std::cerr<<"missing real BF16 reference fixture\n";
+  return 1;
  }
  for(int arg=1;arg<argc;++arg) {
   const std::filesystem::path path(argv[arg]);
@@ -39,12 +58,30 @@ int main(int argc,char** argv) {
    std::cerr<<"unrecognized real K-quant fixture name: "<<filename<<"\n";
    return 1;
   }
-  bool found=false,validated=false;
+  if(expected==blud::inference::GgmlType::bf16) continue;
+  bool found=false,validated=false,compared=false;
+  double cosine_similarity=0.0;
   for(const auto& [name,tensor]:model.value().tensors()) {
    if(tensor.type!=expected) continue;
    found=true;
    if(tensor.dimensions.size()!=2) continue;
+   const auto* reference_tensor=reference->tensor(name);
+   if(!reference_tensor||reference_tensor->dimensions!=tensor.dimensions) continue;
    auto decoded=model.value().tensor_f32(name);
+   auto reference_values=reference->tensor_f32(name);
+   if(!reference_values||reference_values.value().size()!=decoded.value().size()) continue;
+   double dot=0.0,quant_norm=0.0,reference_norm=0.0;
+   for(std::size_t i=0;i<decoded.value().size();++i) {
+    const double q=decoded.value()[i],r=reference_values.value()[i];
+    dot+=q*r; quant_norm+=q*q; reference_norm+=r*r;
+   }
+   cosine_similarity=(quant_norm>0.0&&reference_norm>0.0)?dot/std::sqrt(quant_norm*reference_norm):0.0;
+   if(cosine_similarity<0.50) {
+    std::cerr<<"real quantized weights diverge from BF16 reference for "<<name
+             <<" cosine="<<cosine_similarity<<"\n";
+    return 1;
+   }
+   compared=true;
    if(!decoded) {
     std::cerr<<"K-quant decode failed for "<<name<<": "<<decoded.error().message<<"\n";
     return 1;
@@ -83,11 +120,13 @@ int main(int argc,char** argv) {
     break;
    }
   }
-  if(!found||!validated) {
-   std::cerr<<"real fixture does not contain the expected K-quant tensor type: "<<filename<<"\n";
+  if(!found||!validated||!compared) {
+   std::cerr<<"real fixture lacks a matching, validated quantized matrix: "<<filename<<"\n";
    return 1;
   }
-  std::cout<<"validated real quantization "<<filename<<" tensor_operations=row+matvec\n";
+  std::cout<<"validated real quantization "<<filename
+           <<" cosine_to_bf16="<<cosine_similarity
+           <<" tensor_operations=row+matvec\n";
  }
  return 0;
 }

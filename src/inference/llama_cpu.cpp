@@ -29,6 +29,14 @@ Result<std::vector<float>> require_tensor(const GgufFile& model,const std::strin
   return Result<std::vector<float>>::failure("model_tensor_shape","Unexpected dimensions for tensor: "+name);
  return model.tensor_f32(name);
 }
+Result<void> require_matrix(const GgufFile& model,const std::string& name,
+ std::size_t input_size,std::size_t output_size) {
+ const auto* info=model.tensor(name);
+ if(!info) return Result<void>::failure("model_tensor_missing","Required tensor missing: "+name);
+ if(info->dimensions!=std::vector<std::uint64_t>{input_size,output_size})
+  return Result<void>::failure("model_tensor_shape","Unexpected matrix dimensions for tensor: "+name);
+ return Result<void>::success();
+}
 std::string layer_name(std::size_t layer,std::string_view suffix) {
  return "blk."+std::to_string(layer)+"."+std::string(suffix);
 }
@@ -38,7 +46,8 @@ Result<std::shared_ptr<LlamaCpuProvider>> LlamaCpuProvider::load(
  auto model=GgufFile::open(path);
  if(!model) return Result<std::shared_ptr<LlamaCpuProvider>>::failure(model.error().code,model.error().message);
  auto provider=std::shared_ptr<LlamaCpuProvider>(new LlamaCpuProvider());
- auto initialized=provider->initialize(model.value(),sampling);
+ provider->model_=std::make_shared<GgufFile>(model.take_value());
+ auto initialized=provider->initialize(*provider->model_,sampling);
  if(!initialized) return Result<std::shared_ptr<LlamaCpuProvider>>::failure(initialized.error().code,initialized.error().message);
  return Result<std::shared_ptr<LlamaCpuProvider>>::success(std::move(provider));
 }
@@ -65,53 +74,50 @@ Result<void> LlamaCpuProvider::initialize(const GgufFile& model,SamplingConfig s
   return Result<void>::failure("model_config_invalid","Required Llama dimensions or normalization settings are invalid");
  const auto dim=config_.embedding_length,ff=config_.feed_forward_length;
  const auto kv_dim=(dim/config_.attention_head_count)*config_.attention_head_count_kv;
- auto embeddings=require_tensor(model,"token_embd.weight",{dim,config_.vocabulary_size});
- if(!embeddings) return Result<void>::failure(embeddings.error().code,embeddings.error().message);
- token_embeddings_=embeddings.take_value();
+ auto embedding_check=require_matrix(model,token_embeddings_,dim,config_.vocabulary_size);
+ if(!embedding_check) return embedding_check;
  auto output_norm=require_tensor(model,"output_norm.weight",{dim});
  if(!output_norm) return Result<void>::failure(output_norm.error().code,output_norm.error().message);
  output_norm_=output_norm.take_value();
  if(model.tensor("output.weight")) {
-  auto output=require_tensor(model,"output.weight",{dim,config_.vocabulary_size});
-  if(!output) return Result<void>::failure(output.error().code,output.error().message);
-  output_weights_=output.take_value();
+  auto output_check=require_matrix(model,output_weights_,dim,config_.vocabulary_size);
+  if(!output_check) return output_check;
  } else output_weights_=token_embeddings_;
  layers_.reserve(config_.block_count);
  for(std::size_t i=0;i<config_.block_count;++i) {
   LayerWeights layer;
-  const auto load=[&](std::string_view suffix,const std::vector<std::uint64_t>& shape,std::vector<float>& target)->Result<void> {
-   auto values=require_tensor(model,layer_name(i,suffix),shape);
+  const auto load_norm=[&](std::string_view suffix,std::vector<float>& target)->Result<void> {
+   auto values=require_tensor(model,layer_name(i,suffix),{dim});
    if(!values) return Result<void>::failure(values.error().code,values.error().message);
    target=values.take_value(); return Result<void>::success();
   };
-  for(auto result:{
-   load("attn_norm.weight",{dim},layer.attention_norm),
-   load("attn_q.weight",{dim,dim},layer.query),
-   load("attn_k.weight",{dim,kv_dim},layer.key),
-   load("attn_v.weight",{dim,kv_dim},layer.value),
-   load("attn_output.weight",{dim,dim},layer.attention_output),
-   load("ffn_norm.weight",{dim},layer.ffn_norm),
-   load("ffn_gate.weight",{dim,ff},layer.ffn_gate),
-   load("ffn_up.weight",{dim,ff},layer.ffn_up),
-   load("ffn_down.weight",{ff,dim},layer.ffn_down)
-  }) if(!result) return result;
+  const auto load_matrix=[&](std::string_view suffix,std::size_t input,std::size_t output,std::string& target)->Result<void> {
+   target=layer_name(i,suffix);
+   return require_matrix(model,target,input,output);
+  };
+  auto result=load_norm("attn_norm.weight",layer.attention_norm); if(!result) return result;
+  result=load_matrix("attn_q.weight",dim,dim,layer.query); if(!result) return result;
+  result=load_matrix("attn_k.weight",dim,kv_dim,layer.key); if(!result) return result;
+  result=load_matrix("attn_v.weight",dim,kv_dim,layer.value); if(!result) return result;
+  result=load_matrix("attn_output.weight",dim,dim,layer.attention_output); if(!result) return result;
+  result=load_norm("ffn_norm.weight",layer.ffn_norm); if(!result) return result;
+  result=load_matrix("ffn_gate.weight",dim,ff,layer.ffn_gate); if(!result) return result;
+  result=load_matrix("ffn_up.weight",dim,ff,layer.ffn_up); if(!result) return result;
+  result=load_matrix("ffn_down.weight",ff,dim,layer.ffn_down); if(!result) return result;
   layers_.push_back(std::move(layer));
  }
  sampling_=sampling;
  return Result<void>::success();
 }
-Result<std::vector<float>> LlamaCpuProvider::project(const std::vector<float>& weights,
+Result<std::vector<float>> LlamaCpuProvider::project(const std::string& tensor_name,
  std::size_t output_size,std::size_t input_size,const std::vector<float>& input) const {
- if(input.size()!=input_size||weights.size()!=output_size*input_size)
+ if(input.size()!=input_size||!model_)
   return Result<std::vector<float>>::failure("inference_shape","Projection matrix shape does not match input");
- std::vector<float> output(output_size,0.0f);
- for(std::size_t row=0;row<output_size;++row) {
-  const auto* w=weights.data()+row*input_size;
-  double sum=0.0;
-  for(std::size_t col=0;col<input_size;++col) sum+=static_cast<double>(w[col])*input[col];
-  output[row]=static_cast<float>(sum);
- }
- return Result<std::vector<float>>::success(std::move(output));
+ auto output=model_->tensor_matvec(tensor_name,input);
+ if(!output) return output;
+ if(output.value().size()!=output_size)
+  return Result<std::vector<float>>::failure("inference_shape","Projection output has an unexpected size");
+ return output;
 }
 Result<std::vector<float>> LlamaCpuProvider::forward(std::int32_t token,std::size_t position,
  std::vector<LayerCache>& cache) const {
@@ -119,8 +125,9 @@ Result<std::vector<float>> LlamaCpuProvider::forward(std::int32_t token,std::siz
  const auto kv_heads=config_.attention_head_count_kv,kv_dim=head_dim*kv_heads;
  if(token<0||static_cast<std::size_t>(token)>=config_.vocabulary_size||position>=config_.context_length||cache.size()!=layers_.size())
   return Result<std::vector<float>>::failure("inference_input","Token, position or cache is outside model limits");
- std::vector<float> x(dim);
- std::copy_n(token_embeddings_.data()+static_cast<std::size_t>(token)*dim,dim,x.data());
+ auto embedding=model_->tensor_row(token_embeddings_,static_cast<std::size_t>(token));
+ if(!embedding) return Result<std::vector<float>>::failure(embedding.error().code,embedding.error().message);
+ auto x=embedding.take_value();
  for(std::size_t li=0;li<layers_.size();++li) {
   const auto& w=layers_[li]; auto& memory=cache[li];
   auto normalized=CpuKernels::rms_norm(x,w.attention_norm,config_.rms_norm_epsilon);
@@ -178,8 +185,8 @@ Result<std::vector<float>> LlamaCpuProvider::forward(std::int32_t token,std::siz
 Result<GenerationResponse> LlamaCpuProvider::generate(const GenerationRequest& request) {
  if(request.messages.empty()||request.max_tokens==0)
   return Result<GenerationResponse>::failure("generation_request_invalid","At least one message and a positive token limit are required");
- // A base Llama checkpoint expects a completion prefix, not invented
- // role labels. Chat-specific formatting is applied by a model template layer.
+ // Base Llama checkpoints expect a completion prefix, not invented role labels.
+ // Chat-specific formatting belongs in a model-template layer.
  std::ostringstream prompt;
  for(std::size_t i=0;i<request.messages.size();++i) {
   if(i!=0) prompt<<"\n";

@@ -20,9 +20,9 @@ cmake --install build --prefix install
 
 ## Native inference foundation
 
-- GGUF v2/v3 header, metadata and tensor descriptor parsing.
+- GGUF v2/v3 header, metadata and tensor descriptor parsing over read-only OS memory mappings (POSIX `mmap` and Windows file mappings), without copying the model file into heap memory.
 - Scalar metadata and typed metadata arrays, including tokenizer vocabulary arrays.
-- Tensor bounds/alignment validation and supported tensor decoding: F32, F16, Q4_0, Q4_1, Q5_0, Q5_1 and Q8_0.
+- Tensor bounds/alignment validation and native F32/F16/Q4_0/Q4_1/Q5_0/Q5_1/Q8_0 decoding, including direct quantized embedding-row and matrix-vector operations without expanding model matrices to FP32.
 - SentencePiece/llama vocabulary tokenizer with GGUF metadata loading, unigram Viterbi segmentation, byte-fallback support and decoding.
 - Token sampling with temperature, top-k, nucleus/top-p filtering, repeat penalty and seeded randomness.
 - A native Llama-family CPU decoder: RMSNorm, RoPE, grouped-query attention, per-layer KV cache, SwiGLU feed-forward blocks and tied/untied output embeddings.
@@ -30,7 +30,7 @@ cmake --install build --prefix install
 - Dependency-free CPU kernels: matrix multiplication, RMSNorm, softmax, SiLU, elementwise add/multiply, rotary position embedding and argmax.
 - Provider-neutral runtime interface remains independent of inference implementation.
 
-The implementation is still under active development and is not yet production-complete. The regular unit suite tests deterministic kernels and sampling without generating fake model files. A separate Ubuntu CI job downloads an immutable, MIT-licensed real TinyLlama 15M Q4_0 GGUF checkpoint and exercises GGUF parsing, tokenizer initialization, weight loading and native C++ generation; its checksum is retained as a CI artifact. The model is a small TinyStories integration fixture, not BLUD's production assistant model. Current limitations include whole-file loading, FP32 expansion of supported quantized weights, scalar single-thread CPU kernels, non-streaming generation, no GPT-2 BPE, no model-specific chat-template renderer, and support for the Llama architecture only. Real-checkpoint compatibility must expand across model families and quantization formats, and memory use, numerical parity, throughput and cancellation behavior must be measured before production readiness is claimed.
+The implementation is still under active development and is not yet production-complete. The regular unit suite tests deterministic kernels and sampling without generating fake model files. A separate Ubuntu CI job downloads an immutable, MIT-licensed real TinyLlama 15M Q4_0 GGUF checkpoint and exercises GGUF parsing, tokenizer initialization, weight loading and native C++ generation; its checksum is retained as a CI artifact. The model is a small TinyStories integration fixture, not BLUD's production assistant model. Current limitations include scalar single-thread CPU kernels, non-streaming generation, no GPT-2 BPE, no model-specific chat-template renderer, and support for the Llama architecture only. K-quant and IQ quantization families, GPU acceleration, and additional architectures remain outstanding. Real-checkpoint compatibility must expand across model families and quantization formats, and memory use, numerical parity, throughput and cancellation behavior must be measured before production readiness is claimed.
 
 ## Durable agent state
 

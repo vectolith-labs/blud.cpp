@@ -10,7 +10,7 @@
 
 namespace blud::inference {
 
-struct LlamaConfig {
+struct CpuModelConfig {
     std::size_t vocabulary_size{0};
     std::size_t context_length{0};
     std::size_t sliding_window{0};
@@ -24,13 +24,13 @@ struct LlamaConfig {
     float rms_norm_epsilon{1.0e-5f};
 };
 
-class LlamaCpuProvider final : public ModelProvider {
+class BludCpuProvider final : public ModelProvider {
 public:
-    static Result<std::shared_ptr<LlamaCpuProvider>> load(
+    static Result<std::shared_ptr<BludCpuProvider>> load(
         const std::filesystem::path& model_path, SamplingConfig sampling = {});
-    [[nodiscard]] std::string_view name() const noexcept override { return "blud-cpp-llama-cpu"; }
+    [[nodiscard]] std::string_view name() const noexcept override { return "blud-cpp-cpu"; }
     Result<GenerationResponse> generate(const GenerationRequest& request) override;
-    [[nodiscard]] const LlamaConfig& config() const noexcept { return config_; }
+    [[nodiscard]] const CpuModelConfig& config() const noexcept { return config_; }
 
 private:
     struct LayerWeights {
@@ -42,7 +42,7 @@ private:
         std::vector<float> keys, values;
         std::size_t first_position{0};
     };
-    LlamaCpuProvider() = default;
+    BludCpuProvider() = default;
     Result<void> initialize(const GgufFile& model, SamplingConfig sampling);
     Result<std::vector<float>> forward(std::int32_t token, std::size_t position,
         std::vector<LayerCache>& cache) const;
@@ -50,7 +50,7 @@ private:
         std::size_t output_size, std::size_t input_size,
         const std::vector<float>& input) const;
 
-    LlamaConfig config_;
+    CpuModelConfig config_;
     SamplingConfig sampling_;
     SentencePieceTokenizer tokenizer_;
     std::shared_ptr<GgufFile> model_;

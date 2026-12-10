@@ -18,7 +18,7 @@ cmake --install build --prefix install
 ./build/examples/blud_infer /path/to/model.gguf "Explain the architecture"
 
 # Measure load latency, time to first token and decode throughput
-./build/examples/blud_bench /path/to/model.gguf "Explain the architecture" 128
+./build/examples/blud_bench /path/to/model.gguf "Explain the architecture" 128 4
 ```
 
 `blud_bench` reports model-load time, time to first token, total generation time, generated token count, and decode tokens per second. It benchmarks BLUD's own C++ provider; it does not delegate execution to an external runtime.

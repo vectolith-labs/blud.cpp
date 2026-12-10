@@ -32,8 +32,9 @@ public:
 
 private:
     struct LayerWeights {
-        std::vector<float> attention_norm, query, key, value, attention_output;
-        std::vector<float> ffn_norm, ffn_gate, ffn_up, ffn_down;
+        std::vector<float> attention_norm, ffn_norm;
+        std::string query, key, value, attention_output;
+        std::string ffn_gate, ffn_up, ffn_down;
     };
     struct LayerCache {
         std::vector<float> keys, values;
@@ -43,13 +44,16 @@ private:
     Result<std::vector<float>> forward(std::int32_t token, std::size_t position,
         std::vector<LayerCache>& cache) const;
     Result<std::vector<float>> project(const std::vector<float>& weights,
-        std::size_t output_size, std::size_t input_size,
-        const std::vector<float>& input) const;
+        const std::string& tensor_name, std::size_t output_size,
+        std::size_t input_size, const std::vector<float>& input) const;
 
     LlamaConfig config_;
     SamplingConfig sampling_;
     SentencePieceTokenizer tokenizer_;
-    std::vector<float> token_embeddings_, output_norm_, output_weights_;
+    std::shared_ptr<GgufFile> model_;
+    std::string token_embeddings_{"token_embd.weight"};
+    std::string output_weights_{"output.weight"};
+    std::vector<float> output_norm_;
     std::vector<LayerWeights> layers_;
 };
 

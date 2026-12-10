@@ -186,7 +186,7 @@ Result<std::vector<float>> LlamaCpuProvider::forward(std::int32_t token,std::siz
    if(!normalized_scores) return Result<std::vector<float>>::failure(normalized_scores.error().code,normalized_scores.error().message);
    for(std::size_t t=first_key;t<=position;++t) {
     const auto* value=memory.values.data()+(t-memory.first_position)*kv_dim+kv_head*head_dim;
-    for(std::size_t d=0;d<head_dim;++d) attended[head*head_dim+d]+=normalized_scores.value()[t-first_key]*value[d];
+    for(std::size_t d=0;d<head_dim;++d) attended[head*head_dim+d]+=scores[t-first_key]*value[d];
    }
   }
   auto attention=project(w.attention_output,dim,dim,attended);

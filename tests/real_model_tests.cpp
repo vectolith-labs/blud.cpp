@@ -125,7 +125,7 @@ int main(int argc,char** argv) {
   std::string last_partial;
   request.on_partial=[&](std::string_view text) { ++partial_count; last_partial=std::string(text); };
   auto generated=provider.value()->generate(request);
-  if(!generated||generated.value().text.empty()) {
+  if(!generated||generated.value().text.empty()||generated.value().generated_tokens==0) {
    if(!generated) std::cerr<<"real checkpoint generation failed: "<<generated.error().code<<": "<<generated.error().message<<"\n";
    else std::cerr<<"real checkpoint produced no text for the integration prompt\n";
    return 1;

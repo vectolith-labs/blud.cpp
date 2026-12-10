@@ -118,8 +118,8 @@ bool block_layout(GgmlType type,BlockLayout& b) {
 bool tensor_size(const GgufTensorInfo& t,std::uint64_t& bytes) {
  BlockLayout b{}; if(!block_layout(t.type,b)) return false;
  const auto n=t.element_count();
- // GGML quantization blocks are laid out independently per row. Checking only
- // the total element count can accept malformed shapes whose rows split blocks.
+ // Quantization blocks cover the tensor's flattened element stream. A matrix
+ // row may begin inside a block, so row boundaries cannot be assumed aligned.
  if(n==0 || t.dimensions.empty() ||
     n%b.elements!=0 || n/b.elements>std::numeric_limits<std::uint64_t>::max()/b.bytes) return false;
  bytes=(n/b.elements)*b.bytes; return true;

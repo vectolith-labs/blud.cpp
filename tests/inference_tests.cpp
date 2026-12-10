@@ -21,7 +21,12 @@ int main() {
  auto normalized=CpuKernels::rms_norm(vector,scale);
  assert(normalized && normalized.value().size()==4);
  assert(CpuKernels::silu(vector));
- assert(CpuKernels::rope(vector,1,4,2));
+ auto rope_vector=std::array<float,4>{1,2,3,4};
+ assert(CpuKernels::rope(rope_vector,1,4,2));
+ assert(std::abs(rope_vector[0]-(std::cos(2.0f)-3.0f*std::sin(2.0f)))<1e-5f);
+ assert(std::abs(rope_vector[2]-(std::sin(2.0f)+3.0f*std::cos(2.0f)))<1e-5f);
+ assert(std::abs(rope_vector[1]-(2.0f*std::cos(0.02f)-4.0f*std::sin(0.02f)))<1e-5f);
+ assert(std::abs(rope_vector[3]-(2.0f*std::sin(0.02f)+4.0f*std::cos(0.02f)))<1e-5f);
  auto best=CpuKernels::argmax(std::array<float,3>{-1,4,2});
  assert(best && best.value()==1);
  assert(!CpuKernels::matmul(a,2,2,b,2));

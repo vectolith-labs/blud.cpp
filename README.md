@@ -19,7 +19,7 @@ On multi-configuration generators such as Visual Studio, executables are under `
 
 ## Run a local model
 
-`blud_infer` accepts a GGUF model path followed by the prompt. It supports Llama- and Mistral-family models with the native CPU backend.
+`blud_infer` accepts a GGUF model path followed by the prompt. It supports Llama, Mistral, Qwen2, and Qwen3 GGUF architectures with the native CPU backend.
 
 Linux/macOS:
 
@@ -42,6 +42,8 @@ Useful options:
 --top-p F            Nucleus threshold (default 0.95)
 --repeat-penalty F   Repetition penalty (default 1.0)
 --seed N             Deterministic sampling seed
+--threads N          Native CPU worker count (default: hardware concurrency)
+--stop TEXT          Stop before TEXT; may be repeated
 --system TEXT        Optional system message
 ```
 
@@ -68,7 +70,7 @@ int main() {
 }
 ```
 
-For direct inference, use `blud::inference::BludCpuProvider::load()` and pass a `GenerationRequest` containing user/system messages, token limits, sampling temperature, cancellation, and an optional streaming callback.
+For direct inference, use `blud::inference::BludCpuProvider::load()` and pass a `GenerationRequest` containing user/system messages, token limits, sampling temperature, stop sequences, cancellation, and an optional streaming callback.
 
 ## Tests
 
@@ -77,7 +79,7 @@ The default test suite covers runtime contracts, GGUF-independent kernels, sampl
 ## Current limitations
 
 - CPU inference only; GPU backends and SIMD acceleration are not included yet.
-- Supported model architectures are Llama and Mistral.
+- Supported model architectures are Llama, Mistral, Qwen2, and Qwen3; other GGUF architectures still require dedicated graph support.
 - The CLI is a local one-shot process; an HTTP server, chat session loop, and model download manager are not included.
 - Template support covers common Mistral, ChatML, and Llama 3 forms; arbitrary Jinja templates are not interpreted.
 - The implementation remains under active development and should be benchmarked for the target model before production use.

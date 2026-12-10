@@ -4,6 +4,7 @@
 #include <functional>
 #include <map>
 #include <string>
+#include <vector>
 namespace blud {
 struct ToolDescriptor {
     std::string name;

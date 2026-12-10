@@ -41,6 +41,19 @@ Result<void> require_matrix(const GgufFile& model,const std::string& name,
 std::string layer_name(std::size_t layer,std::string_view suffix) {
  return "blk."+std::to_string(layer)+"."+std::string(suffix);
 }
+std::string_view role_name(MessageRole role) {
+ switch(role) {
+  case MessageRole::system: return "system";
+  case MessageRole::user: return "user";
+  case MessageRole::assistant: return "assistant";
+  case MessageRole::tool: return "tool";
+ }
+ return "user";
+}
+void append_tool_calls(std::ostringstream& prompt,const std::vector<ToolCall>& calls) {
+ for(const auto& call:calls)
+  prompt<<"<blud:tool name=\""<<call.name<<"\">\n"<<call.arguments<<"\n</blud:tool>\n";
+}
 }
 Result<std::shared_ptr<LlamaCpuProvider>> LlamaCpuProvider::load(
  const std::filesystem::path& path,SamplingConfig sampling) {
@@ -59,6 +72,7 @@ Result<void> LlamaCpuProvider::initialize(const GgufFile& model,SamplingConfig s
  if(!tokenizer) return Result<void>::failure(tokenizer.error().code,tokenizer.error().message);
  tokenizer_=tokenizer.take_value();
  config_.vocabulary_size=static_cast<std::size_t>(tokenizer_.vocabulary_size());
+ chat_template_=string_value(model,"tokenizer.chat_template");
  config_.context_length=static_cast<std::size_t>(numeric(model,"llama.context_length",0));
  config_.embedding_length=static_cast<std::size_t>(numeric(model,"llama.embedding_length",0));
  config_.block_count=static_cast<std::size_t>(numeric(model,"llama.block_count",0));
@@ -199,14 +213,37 @@ Result<GenerationResponse> LlamaCpuProvider::generate(const GenerationRequest& r
  };
  auto cancellation=check_cancelled();
  if(!cancellation) return Result<GenerationResponse>::failure(cancellation.error().code,cancellation.error().message);
- // Base Llama checkpoints expect a completion prefix, not invented role labels.
- // Chat-specific formatting belongs in a model-template layer.
  std::ostringstream prompt;
- for(std::size_t i=0;i<request.messages.size();++i) {
-  if(i!=0) prompt<<"\n";
-  prompt<<request.messages[i].content;
+ bool add_bos=true;
+ if(chat_template_.find("<|im_start|>")!=std::string::npos&&
+    chat_template_.find("<|im_end|>")!=std::string::npos) {
+  // ChatML-compatible templates (including SmolLM2) use explicit message tokens.
+  for(const auto& message:request.messages) {
+   prompt<<"<|im_start|>"<<role_name(message.role)<<"\n"<<message.content;
+   if(!message.tool_calls.empty()) append_tool_calls(prompt,message.tool_calls);
+   prompt<<"<|im_end|>\n";
+  }
+  prompt<<"<|im_start|>assistant\n";
+  add_bos=false;
+ } else if(chat_template_.find("<|start_header_id|>")!=std::string::npos&&
+           chat_template_.find("<|eot_id|>")!=std::string::npos) {
+  // Llama 3 header/end-of-turn format.
+  prompt<<"<|begin_of_text|>";
+  for(const auto& message:request.messages) {
+   prompt<<"<|start_header_id|>"<<role_name(message.role)<<"<|end_header_id|>\n\n"<<message.content;
+   if(!message.tool_calls.empty()) append_tool_calls(prompt,message.tool_calls);
+   prompt<<"<|eot_id|>";
+  }
+  prompt<<"<|start_header_id|>assistant<|end_header_id|>\n\n";
+  add_bos=false;
+ } else {
+  // Base Llama checkpoints expect a completion prefix, not invented role labels.
+  for(std::size_t i=0;i<request.messages.size();++i) {
+   if(i!=0) prompt<<"\n";
+   prompt<<request.messages[i].content;
+  }
  }
- auto encoded=tokenizer_.encode(prompt.str(),true);
+ auto encoded=tokenizer_.encode(prompt.str(),add_bos);
  if(!encoded) return Result<GenerationResponse>::failure(encoded.error().code,encoded.error().message);
  if(encoded.value().size()>=config_.context_length)
   return Result<GenerationResponse>::failure("context_length_exceeded","Prompt fills or exceeds the model context window");

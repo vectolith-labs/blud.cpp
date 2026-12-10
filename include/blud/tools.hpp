@@ -5,6 +5,11 @@
 #include <map>
 #include <string>
 namespace blud {
+struct ToolDescriptor {
+    std::string name;
+    std::string description;
+    bool requires_approval{true};
+};
 struct ToolDefinition {
     std::string name;
     std::string description;
@@ -24,6 +29,7 @@ class ToolRegistry {
 public:
     Result<void> add(ToolDefinition tool);
     [[nodiscard]] const ToolDefinition* find(const std::string& name) const;
+    [[nodiscard]] std::vector<ToolDescriptor> describe() const;
     [[nodiscard]] std::size_t size() const noexcept { return tools_.size(); }
 private:
     std::map<std::string, ToolDefinition> tools_;

@@ -28,6 +28,8 @@ int main(int argc,char** argv) {
   else if(filename.find("Q4_K")!=std::string::npos) expected=blud::inference::GgmlType::q4_k;
   else if(filename.find("Q5_K")!=std::string::npos) expected=blud::inference::GgmlType::q5_k;
   else if(filename.find("Q6_K")!=std::string::npos) expected=blud::inference::GgmlType::q6_k;
+  else if(filename.find("IQ3_XXS")!=std::string::npos) expected=blud::inference::GgmlType::iq3_xxs;
+  else if(filename.find("IQ3_S")!=std::string::npos) expected=blud::inference::GgmlType::iq3_s;
   else if(filename.find("IQ4_NL")!=std::string::npos) expected=blud::inference::GgmlType::iq4_nl;
   else if(filename.find("IQ4_XS")!=std::string::npos) expected=blud::inference::GgmlType::iq4_xs;
   else if(filename.find("TQ1_0")!=std::string::npos) expected=blud::inference::GgmlType::tq1_0;

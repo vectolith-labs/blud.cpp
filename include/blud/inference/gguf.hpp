@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <span>
 #include <string>
 #include <variant>
@@ -35,6 +36,13 @@ struct GgufTensorInfo {
 
 class GgufFile {
 public:
+    GgufFile();
+    ~GgufFile();
+    GgufFile(GgufFile&&) noexcept;
+    GgufFile& operator=(GgufFile&&) noexcept;
+    GgufFile(const GgufFile&) = delete;
+    GgufFile& operator=(const GgufFile&) = delete;
+
     static Result<GgufFile> open(const std::filesystem::path& path);
 
     [[nodiscard]] std::uint32_t version() const noexcept { return version_; }
@@ -46,12 +54,15 @@ public:
     [[nodiscard]] const GgufTensorInfo* tensor(const std::string& name) const noexcept;
     [[nodiscard]] Result<std::vector<float>> tensor_f32(const std::string& name) const;
     [[nodiscard]] Result<std::vector<std::byte>> tensor_bytes(const std::string& name) const;
+    [[nodiscard]] Result<std::span<const std::byte>> tensor_data(const std::string& name) const;
 
 private:
+    struct Mapping;
+    std::unique_ptr<Mapping> mapping_;
     std::uint32_t version_{0};
     std::uint64_t alignment_{32};
     std::uint64_t data_offset_{0};
-    std::vector<std::byte> file_data_;
+    std::span<const std::byte> file_data_;
     std::map<std::string, GgufValue> metadata_;
     std::map<std::string, std::vector<GgufValue>> arrays_;
     std::map<std::string, GgufTensorInfo> tensors_;

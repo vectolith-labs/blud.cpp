@@ -53,6 +53,13 @@ jobs:
           test "$(stat -c %s "${smollm_file}")" -gt 80000000
           sha256sum "${smollm_file}" | tee -a build/models/SHA256SUMS
           paths+=";${GITHUB_WORKSPACE}/${smollm_file}"
+          instruct_revision="6def8eee21b3e712605f9eb83d05903385d2c556"
+          instruct_url="https://huggingface.co/tensorblock/SmolLM2-135M-Instruct-GGUF/resolve/${instruct_revision}/SmolLM2-135M-Instruct-Q4_0.gguf"
+          instruct_file="build/models/SmolLM2-135M-Instruct-Q4_0.gguf"
+          curl --fail --location --retry 3 --retry-all-errors --output "${instruct_file}" "${instruct_url}"
+          test "$(stat -c %s "${instruct_file}")" -gt 80000000
+          sha256sum "${instruct_file}" | tee -a build/models/SHA256SUMS
+          paths+=";${GITHUB_WORKSPACE}/${instruct_file}"
           echo "paths=${paths}" >> "$GITHUB_OUTPUT"
       - name: Configure real-checkpoint test
         run: cmake -S . -B build/real -DCMAKE_BUILD_TYPE=Release -DBLUD_ENABLE_REAL_MODEL_TESTS=ON -DBLUD_REAL_MODEL_PATHS='${{ steps.download.outputs.paths }}'

@@ -247,7 +247,7 @@ void decode_quant_block(GgmlType type,const std::byte* b,float* output) {
     output[j*64U+l+32U]=d2*static_cast<float>(q2)-min2;
    }
    q+=32;
-   if(high) { mask1=static_cast<std::uint8_t>(mask1<<2U); mask2=static_cast<std::uint8_t>(mask2<<2U); high+=32; }
+   if(high) { mask1=static_cast<std::uint8_t>(mask1<<2U); mask2=static_cast<std::uint8_t>(mask2<<2U); }
   }
  } else if(type==GgmlType::q6_k) {
   const auto* ql=reinterpret_cast<const std::uint8_t*>(b);

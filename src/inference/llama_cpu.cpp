@@ -220,7 +220,27 @@ Result<GenerationResponse> LlamaCpuProvider::generate(const GenerationRequest& r
  if(!cancellation) return Result<GenerationResponse>::failure(cancellation.error().code,cancellation.error().message);
  std::ostringstream prompt;
  bool add_bos=true;
- if(chat_template_.find("<|im_start|>")!=std::string::npos&&
+ if(chat_template_.find("[INST]")!=std::string::npos&&chat_template_.find("[/INST]")!=std::string::npos) {
+  // Mistral instruction format: system context is folded into the first user turn.
+  std::string system_context;
+  for(const auto& message:request.messages) {
+   if(message.role==MessageRole::system) {
+    if(!system_context.empty()) system_context+="\n";
+    system_context+=message.content;
+   } else if(message.role==MessageRole::user) {
+    prompt<<"[INST] ";
+    if(!system_context.empty()) prompt<<system_context<<"\n\n";
+    prompt<<message.content<<" [/INST]";
+    system_context.clear();
+   } else if(message.role==MessageRole::assistant) {
+    prompt<<" "<<message.content;
+    if(!message.tool_calls.empty()) append_tool_calls(prompt,message.tool_calls);
+    prompt<<"\n";
+   } else {
+    prompt<<"\nTool result: "<<message.content<<"\n";
+   }
+  }
+ } else if(chat_template_.find("<|im_start|>")!=std::string::npos&&
     chat_template_.find("<|im_end|>")!=std::string::npos) {
   // ChatML-compatible templates (including SmolLM2) use explicit message tokens.
   for(const auto& message:request.messages) {

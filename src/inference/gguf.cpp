@@ -102,6 +102,7 @@ bool block_layout(GgmlType type,BlockLayout& b) {
  switch(type) {
   case GgmlType::f32: b={1,4}; return true;
   case GgmlType::f16: b={1,2}; return true;
+  case GgmlType::bf16: b={1,2}; return true;
   case GgmlType::q4_0: b={32,18}; return true;
   case GgmlType::q4_1: b={32,20}; return true;
   case GgmlType::q5_0: b={32,22}; return true;
@@ -139,13 +140,21 @@ float read_half(const std::byte* p) {
  if constexpr(std::endian::native==std::endian::big) h=static_cast<std::uint16_t>((h>>8U)|(h<<8U));
  return half_to_float(h);
 }
+float read_bfloat16(const std::byte* p) {
+ std::uint16_t h{}; std::memcpy(&h,p,2);
+ if constexpr(std::endian::native==std::endian::big) h=static_cast<std::uint16_t>((h>>8U)|(h<<8U));
+ const std::uint32_t bits=static_cast<std::uint32_t>(h)<<16U;
+ float value{}; std::memcpy(&value,&bits,4); return value;
+}
 void decode_quant_block(GgmlType type,const std::byte* b,float* output) {
  constexpr std::size_t block=32;
  const bool q4=type==GgmlType::q4_0||type==GgmlType::q4_1;
  const bool q5=type==GgmlType::q5_0||type==GgmlType::q5_1;
  const bool affine=type==GgmlType::q4_1||type==GgmlType::q5_1;
  const float d=read_half(b),m=affine?read_half(b+2):0.0f;
- if(q4) {
+ if(type==GgmlType::bf16) {
+  output[0]=read_bfloat16(b);
+ } else if(q4) {
   const auto* qs=b+(affine?4:2);
   for(std::size_t i=0;i<16;++i) {
    const auto packed=std::to_integer<unsigned char>(qs[i]);
@@ -398,9 +407,9 @@ Result<std::vector<float>> GgufFile::tensor_row(const std::string& name,std::siz
  std::vector<float> output(columns);
  if(info->type==GgmlType::f32) {
   std::memcpy(output.data(),raw.value().data()+start*sizeof(float),columns*sizeof(float));
- } else if(info->type==GgmlType::f16) {
+ } else if(info->type==GgmlType::f16||info->type==GgmlType::bf16) {
   const auto* p=raw.value().data()+start*2;
-  for(std::size_t i=0;i<columns;++i) output[i]=read_half(p+i*2);
+  for(std::size_t i=0;i<columns;++i) output[i]=info->type==GgmlType::f16?read_half(p+i*2):read_bfloat16(p+i*2);
  } else {
   BlockLayout layout{};
   if(!block_layout(info->type,layout))
@@ -426,14 +435,14 @@ Result<std::vector<float>> GgufFile::tensor_matvec(const std::string& name,std::
  const auto columns=static_cast<std::size_t>(info->dimensions[0]);
  const auto rows=static_cast<std::size_t>(info->dimensions[1]);
  std::vector<double> sums(rows,0.0);
- if(info->type==GgmlType::f32||info->type==GgmlType::f16) {
+ if(info->type==GgmlType::f32||info->type==GgmlType::f16||info->type==GgmlType::bf16) {
   const auto row_bytes=columns*(info->type==GgmlType::f32?4U:2U);
   for(std::size_t row=0;row<rows;++row) {
    const auto* p=raw.value().data()+row*row_bytes;
    for(std::size_t col=0;col<columns;++col) {
     float weight{};
     if(info->type==GgmlType::f32) std::memcpy(&weight,p+col*4,4);
-    else weight=read_half(p+col*2);
+    else weight=info->type==GgmlType::f16?read_half(p+col*2):read_bfloat16(p+col*2);
     sums[row]+=static_cast<double>(weight)*input[col];
    }
   }
@@ -467,6 +476,9 @@ Result<std::vector<float>> GgufFile::tensor_f32(const std::string& name) const {
    std::memcpy(output.data(),p,count*sizeof(float)); break;
   case GgmlType::f16:
    for(std::size_t i=0;i<count;++i) { output[i]=read_half(p+i*2); }
+   break;
+  case GgmlType::bf16:
+   for(std::size_t i=0;i<count;++i) { output[i]=read_bfloat16(p+i*2); }
    break;
   case GgmlType::q4_0:
   case GgmlType::q4_1:

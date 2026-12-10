@@ -16,3 +16,5 @@
 #include "blud/inference/tokenizer.hpp"
 #include "blud/inference/sampler.hpp"
 #include "blud/inference/llama_cpu.hpp"
+
+#include "blud/tool_protocol.hpp"

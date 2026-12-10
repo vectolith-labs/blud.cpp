@@ -66,21 +66,24 @@ Result<std::shared_ptr<LlamaCpuProvider>> LlamaCpuProvider::load(
  return Result<std::shared_ptr<LlamaCpuProvider>>::success(std::move(provider));
 }
 Result<void> LlamaCpuProvider::initialize(const GgufFile& model,SamplingConfig sampling) {
- if(string_value(model,"general.architecture")!="llama")
-  return Result<void>::failure("model_architecture_unsupported","This backend currently supports GGUF models with general.architecture=llama");
+ architecture_=string_value(model,"general.architecture");
+ if(architecture_!="llama"&&architecture_!="mistral")
+  return Result<void>::failure("model_architecture_unsupported","This native backend supports GGUF Llama and Mistral architectures");
+ const auto metadata_key=[&](std::string_view suffix) { return architecture_+"."+std::string(suffix); };
  auto tokenizer=SentencePieceTokenizer::from_gguf(model);
  if(!tokenizer) return Result<void>::failure(tokenizer.error().code,tokenizer.error().message);
  tokenizer_=tokenizer.take_value();
  config_.vocabulary_size=static_cast<std::size_t>(tokenizer_.vocabulary_size());
  chat_template_=string_value(model,"tokenizer.chat_template");
- config_.context_length=static_cast<std::size_t>(numeric(model,"llama.context_length",0));
- config_.embedding_length=static_cast<std::size_t>(numeric(model,"llama.embedding_length",0));
- config_.block_count=static_cast<std::size_t>(numeric(model,"llama.block_count",0));
- config_.feed_forward_length=static_cast<std::size_t>(numeric(model,"llama.feed_forward_length",0));
- config_.attention_head_count=static_cast<std::size_t>(numeric(model,"llama.attention.head_count",0));
- config_.attention_head_count_kv=static_cast<std::size_t>(numeric(model,"llama.attention.head_count_kv",config_.attention_head_count));
- config_.rope_frequency_base=static_cast<float>(numeric(model,"llama.rope.freq_base",10000.0));
- config_.rms_norm_epsilon=static_cast<float>(numeric(model,"llama.attention.layer_norm_rms_epsilon",1.0e-5));
+ config_.context_length=static_cast<std::size_t>(numeric(model,metadata_key("context_length"),0));
+ config_.sliding_window=static_cast<std::size_t>(numeric(model,metadata_key("attention.sliding_window"),0));
+ config_.embedding_length=static_cast<std::size_t>(numeric(model,metadata_key("embedding_length"),0));
+ config_.block_count=static_cast<std::size_t>(numeric(model,metadata_key("block_count"),0));
+ config_.feed_forward_length=static_cast<std::size_t>(numeric(model,metadata_key("feed_forward_length"),0));
+ config_.attention_head_count=static_cast<std::size_t>(numeric(model,metadata_key("attention.head_count"),0));
+ config_.attention_head_count_kv=static_cast<std::size_t>(numeric(model,metadata_key("attention.head_count_kv"),config_.attention_head_count));
+ config_.rope_frequency_base=static_cast<float>(numeric(model,metadata_key("rope.freq_base"),10000.0));
+ config_.rms_norm_epsilon=static_cast<float>(numeric(model,metadata_key("attention.layer_norm_rms_epsilon"),1.0e-5));
  if(config_.context_length==0||config_.embedding_length==0||config_.block_count==0||
     config_.feed_forward_length==0||config_.attention_head_count==0||config_.attention_head_count_kv==0||
     config_.embedding_length%config_.attention_head_count!=0||

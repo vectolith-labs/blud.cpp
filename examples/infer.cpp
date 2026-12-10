@@ -28,6 +28,7 @@ int main(int argc,char** argv) {
   std::cerr<<"Generation failed ["<<response.error().code<<"]: "<<response.error().message<<"\n";
   return 1;
  }
- std::cout<<response.value().text<<'\n';
+ if(streamed.empty()) std::cout<<response.value().text;
+ std::cout<<'\n';
  return 0;
 }

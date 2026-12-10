@@ -53,6 +53,7 @@ private:
     std::shared_ptr<GgufFile> model_;
     std::string token_embeddings_{"token_embd.weight"};
     std::string output_weights_{"output.weight"};
+    std::string chat_template_;
     std::vector<float> output_norm_;
     std::vector<LayerWeights> layers_;
 };

@@ -23,11 +23,12 @@ Result<void> Runtime::set_agent(std::shared_ptr<Agent> agent) {
     return Result<void>::success();
 }
 Result<AgentResponse> Runtime::run(const std::string& session, const std::string& input,
-                                   const CancellationToken& token) {
+                                   const CancellationToken& token,
+                                   std::function<void(std::string_view)> on_partial) {
     if (state_ != RuntimeState::running)
         return Result<AgentResponse>::failure("runtime_stopped", "Runtime must be started before executing turns");
     if (!agent_) return Result<AgentResponse>::failure("agent_unconfigured", "No agent is attached to this runtime");
-    return agent_->run(session, input, token);
+    return agent_->run(session, input, token, std::move(on_partial));
 }
 
 Result<void> ToolRegistry::add(ToolDefinition tool) {
@@ -109,7 +110,8 @@ Agent::Agent(std::shared_ptr<ModelProvider> provider, std::shared_ptr<MemoryStor
       permissions_(std::move(permissions)), config_(std::move(config)) {}
 
 Result<AgentResponse> Agent::run(const std::string& session, const std::string& input,
-                                 const CancellationToken& token) {
+                                 const CancellationToken& token,
+                                 std::function<void(std::string_view)> on_partial) {
     if (!provider_ || !memory_ || !tools_ || !permissions_)
         return Result<AgentResponse>::failure("invalid_agent", "Provider, memory, tools and permissions are required");
     if (session.empty() || input.empty())
@@ -131,7 +133,8 @@ Result<AgentResponse> Agent::run(const std::string& session, const std::string& 
         if (token.is_cancelled()) return Result<AgentResponse>::failure("cancelled", "Agent execution cancelled");
         auto generated = Result<GenerationResponse>::failure("provider_exception", "Provider did not return a response");
         try {
-            generated = provider_->generate({transcript, config_.max_tokens, config_.temperature});
+            generated = provider_->generate({transcript, config_.max_tokens, config_.temperature,
+                [&token] { return token.is_cancelled(); }, on_partial});
         } catch (const std::exception& error) {
             return Result<AgentResponse>::failure("provider_exception", error.what());
         } catch (...) {

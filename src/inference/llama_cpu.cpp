@@ -178,17 +178,13 @@ Result<std::vector<float>> LlamaCpuProvider::forward(std::int32_t token,std::siz
 Result<GenerationResponse> LlamaCpuProvider::generate(const GenerationRequest& request) {
  if(request.messages.empty()||request.max_tokens==0)
   return Result<GenerationResponse>::failure("generation_request_invalid","At least one message and a positive token limit are required");
+ // A base Llama checkpoint expects a completion prefix, not invented
+ // role labels. Chat-specific formatting is applied by a model template layer.
  std::ostringstream prompt;
- for(const auto& message:request.messages) {
-  switch(message.role) {
-   case MessageRole::system: prompt<<"system\n"; break;
-   case MessageRole::user: prompt<<"user\n"; break;
-   case MessageRole::assistant: prompt<<"assistant\n"; break;
-   case MessageRole::tool: prompt<<"tool "<<message.name<<"\n"; break;
-  }
-  prompt<<message.content<<"\n";
+ for(std::size_t i=0;i<request.messages.size();++i) {
+  if(i!=0) prompt<<"\n";
+  prompt<<request.messages[i].content;
  }
- prompt<<"assistant\n";
  auto encoded=tokenizer_.encode(prompt.str(),true);
  if(!encoded) return Result<GenerationResponse>::failure(encoded.error().code,encoded.error().message);
  if(encoded.value().size()>=config_.context_length)

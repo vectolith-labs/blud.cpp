@@ -14,6 +14,7 @@ struct LlamaConfig {
     std::size_t vocabulary_size{0};
     std::size_t context_length{0};
     std::size_t sliding_window{0};
+    std::size_t thread_count{0};
     std::size_t embedding_length{0};
     std::size_t block_count{0};
     std::size_t feed_forward_length{0};

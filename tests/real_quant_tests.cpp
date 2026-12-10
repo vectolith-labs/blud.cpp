@@ -68,6 +68,10 @@ int main(int argc,char** argv) {
    const auto* reference_tensor=reference->tensor(name);
    if(!reference_tensor||reference_tensor->dimensions!=tensor.dimensions) continue;
    auto decoded=model.value().tensor_f32(name);
+   if(!decoded) {
+    std::cerr<<"quantized tensor decode failed for "<<name<<": "<<decoded.error().message<<"\n";
+    return 1;
+   }
    auto reference_values=reference->tensor_f32(name);
    if(!reference_values||reference_values.value().size()!=decoded.value().size()) continue;
    double dot=0.0,quant_norm=0.0,reference_norm=0.0;
@@ -82,10 +86,6 @@ int main(int argc,char** argv) {
     return 1;
    }
    compared=true;
-   if(!decoded) {
-    std::cerr<<"K-quant decode failed for "<<name<<": "<<decoded.error().message<<"\n";
-    return 1;
-   }
    if(!validated) {
     const auto columns=static_cast<std::size_t>(tensor.dimensions[0]);
     std::vector<float> input(columns);

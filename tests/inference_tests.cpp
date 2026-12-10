@@ -3,6 +3,7 @@
 #include <array>
 #include <cassert>
 #include <cmath>
+#include <limits>
 
 int main() {
  using blud::inference::CpuKernels;
@@ -37,5 +38,15 @@ int main() {
  auto restricted=topk.sample(std::array<float,4>{-1.0f,0.2f,4.0f,1.0f});
  assert(restricted && restricted.value()==2);
  assert(!greedy.sample(std::array<float,0>{}));
+ auto masked=greedy.sample(std::array<float,2>{
+  -std::numeric_limits<float>::infinity(),-std::numeric_limits<float>::infinity()});
+ assert(!masked && masked.error().code=="sampler_numeric" &&
+        masked.error().message=="All candidate logits are masked");
+ auto nan=greedy.sample(std::array<float,2>{0.0f,std::numeric_limits<float>::quiet_NaN()});
+ assert(!nan && nan.error().code=="sampler_numeric" &&
+        nan.error().message=="Logits contain NaN or positive infinity");
+ auto positive_infinity=greedy.sample(std::array<float,2>{0.0f,std::numeric_limits<float>::infinity()});
+ assert(!positive_infinity && positive_infinity.error().code=="sampler_numeric" &&
+        positive_infinity.error().message=="Logits contain NaN or positive infinity");
  return 0;
 }

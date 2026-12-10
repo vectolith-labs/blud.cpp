@@ -6,6 +6,7 @@
 #include <iostream>
 #include <string>
 #include <vector>
+#include <variant>
 
 int main(int argc,char** argv) {
  if(argc<2) {
@@ -23,12 +24,41 @@ int main(int argc,char** argv) {
    std::cerr<<"real GGUF parse failed: "<<gguf.error().code<<": "<<gguf.error().message<<"\n";
    return 1;
   }
+  const auto metadata_number=[&](const char* key)->std::uint64_t {
+   const auto found=gguf.value().metadata().find(key);
+   if(found==gguf.value().metadata().end()) return 0;
+   if(const auto* value=std::get_if<std::uint64_t>(&found->second)) return *value;
+   if(const auto* value=std::get_if<std::int64_t>(&found->second);value&&*value>0) return static_cast<std::uint64_t>(*value);
+   return 0;
+  };
+  const auto dimension=metadata_number("llama.embedding_length");
+  const auto layers=metadata_number("llama.block_count");
+  const auto feed_forward=metadata_number("llama.feed_forward_length");
+  const auto heads=metadata_number("llama.attention.head_count");
+  const auto* vocabulary=gguf.value().array("tokenizer.ggml.tokens");
   const auto* matrix=gguf.value().tensor("blk.0.attn_q.weight");
-  if(!matrix||matrix->dimensions.size()!=2||matrix->dimensions[0]!=288||matrix->dimensions[1]!=288) {
-   std::cerr<<"real checkpoint has unexpected attention projection shape\n";
+  if(dimension==0||layers==0||feed_forward==0||heads==0||!vocabulary||
+     !matrix||matrix->dimensions.size()!=2||matrix->dimensions[0]!=dimension||matrix->dimensions[1]!=dimension) {
+   std::cerr<<"real checkpoint has invalid Llama dimensions or attention projection shape\n";
    return 1;
   }
-  std::vector<float> input(static_cast<std::size_t>(matrix->dimensions[0]));
+  auto tokenizer=blud::inference::SentencePieceTokenizer::from_gguf(gguf.value());
+  if(!tokenizer) {
+   std::cerr<<"real checkpoint tokenizer load failed: "<<tokenizer.error().code<<": "<<tokenizer.error().message<<"\n";
+   return 1;
+  }
+  constexpr std::string_view round_trip_text="Hello world! 123.";
+  auto round_trip_ids=tokenizer.value().encode(round_trip_text,false);
+  if(!round_trip_ids) {
+   std::cerr<<"real tokenizer failed to encode the round-trip probe\n";
+   return 1;
+  }
+  auto round_trip=tokenizer.value().decode(round_trip_ids.value());
+  if(!round_trip||round_trip.value()!=round_trip_text) {
+   std::cerr<<"real tokenizer did not round-trip the probe text\n";
+   return 1;
+  }
+  std::vector<float> input(static_cast<std::size_t>(dimension));
   for(std::size_t i=0;i<input.size();++i) input[i]=std::sin(static_cast<float>(i+1))*0.01f;
   auto decoded=gguf.value().tensor_f32("blk.0.attn_q.weight");
   auto direct=gguf.value().tensor_matvec("blk.0.attn_q.weight",input);
@@ -47,7 +77,7 @@ int main(int argc,char** argv) {
   }
   auto embedding=gguf.value().tensor_row("token_embd.weight",0);
   auto all_embeddings=gguf.value().tensor_f32("token_embd.weight");
-  if(!embedding||!all_embeddings||embedding.value().size()!=288) {
+  if(!embedding||!all_embeddings||embedding.value().size()!=dimension) {
    std::cerr<<"real embedding row decode failed\n";
    return 1;
   }
@@ -63,15 +93,21 @@ int main(int argc,char** argv) {
    return 1;
   }
   const auto& config=provider.value()->config();
-  if(config.embedding_length!=288||config.block_count!=6||
-     config.feed_forward_length!=768||config.attention_head_count!=6||
-     config.vocabulary_size!=32000) {
-   std::cerr<<"real model configuration differs from the pinned checkpoint\n";
+  if(config.embedding_length!=dimension||config.block_count!=layers||
+     config.feed_forward_length!=feed_forward||config.attention_head_count!=heads||
+     config.vocabulary_size!=vocabulary->size()) {
+   std::cerr<<"loaded runtime configuration differs from the real GGUF metadata\n";
    return 1;
   }
   blud::GenerationRequest request;
+  const auto tokenizer_model=gguf.value().metadata().find("tokenizer.ggml.model");
+  const bool byte_bpe=tokenizer_model!=gguf.value().metadata().end()&&
+   std::get_if<std::string>(&tokenizer_model->second)&&
+   (*std::get_if<std::string>(&tokenizer_model->second)=="gpt2"||
+    *std::get_if<std::string>(&tokenizer_model->second)=="bpe"||
+    *std::get_if<std::string>(&tokenizer_model->second)=="llama-bpe");
   request.messages.push_back({blud::MessageRole::user,
-   "Once upon a time, there was a little girl named Lily.",{}, {}, {}});
+   byte_bpe?"The quick brown fox jumps over the lazy dog.":"Once upon a time, there was a little girl named Lily.",{}, {}, {}});
   request.max_tokens=24;
   request.temperature=0.0;
   std::size_t partial_count=0;

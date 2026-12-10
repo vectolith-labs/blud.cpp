@@ -18,4 +18,4 @@ Tools requiring approval are denied unless the application supplies a policy tha
 
 ## Cancellation and limits
 
-Cancellation is checked between provider calls and tool invocations. Provider adapters should also support transport-level cancellation where possible. Agent step and token limits bound a single synchronous run.
+Cancellation is propagated from `Runtime` through `Agent` into `GenerationRequest`; the native Llama provider checks it during prompt prefill and between generated tokens. `GenerationRequest::on_partial` and the optional callback on `Runtime::run`/`Agent::run` receive cumulative decoded partial text as tokens are produced. Cancellation callbacks and stream callbacks are exception-guarded. Agent step and token limits bound a single synchronous run.

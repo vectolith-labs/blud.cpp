@@ -13,6 +13,7 @@ namespace blud::inference {
 struct LlamaConfig {
     std::size_t vocabulary_size{0};
     std::size_t context_length{0};
+    std::size_t sliding_window{0};
     std::size_t embedding_length{0};
     std::size_t block_count{0};
     std::size_t feed_forward_length{0};
@@ -51,6 +52,7 @@ private:
     SamplingConfig sampling_;
     SentencePieceTokenizer tokenizer_;
     std::shared_ptr<GgufFile> model_;
+    std::string architecture_;
     std::string token_embeddings_{"token_embd.weight"};
     std::string output_weights_{"output.weight"};
     std::string chat_template_;

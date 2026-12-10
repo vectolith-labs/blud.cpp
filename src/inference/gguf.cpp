@@ -108,6 +108,7 @@ bool block_layout(GgmlType type,BlockLayout& b) {
   case GgmlType::q5_0: b={32,22}; return true;
   case GgmlType::q5_1: b={32,24}; return true;
   case GgmlType::q8_0: b={32,34}; return true;
+  case GgmlType::iq4_nl: b={32,18}; return true;
   case GgmlType::q2_k: b={256,84}; return true;
   case GgmlType::q3_k: b={256,110}; return true;
   case GgmlType::q4_k: b={256,144}; return true;
@@ -175,6 +176,13 @@ void decode_quant_block(GgmlType type,const std::byte* b,float* output) {
  } else if(type==GgmlType::q8_0) {
   for(std::size_t i=0;i<block;++i)
    output[i]=d*static_cast<float>(static_cast<std::int8_t>(std::to_integer<unsigned char>(b[2+i])));
+ } else if(type==GgmlType::iq4_nl) {
+  constexpr std::array<std::int8_t,16> values{-127,-104,-83,-65,-49,-35,-22,-10,1,13,25,38,53,69,89,113};
+  for(std::size_t i=0;i<16;++i) {
+   const auto packed=std::to_integer<unsigned char>(b[2+i]);
+   output[i]=d*static_cast<float>(values[packed&15U]);
+   output[i+16]=d*static_cast<float>(values[packed>>4U]);
+  }
  } else if(type==GgmlType::q2_k) {
   const float d_all=read_half(b+80),min_all=read_half(b+82);
   const auto* scales=reinterpret_cast<const std::uint8_t*>(b);
@@ -485,6 +493,7 @@ Result<std::vector<float>> GgufFile::tensor_f32(const std::string& name) const {
   case GgmlType::q5_0:
   case GgmlType::q5_1:
   case GgmlType::q8_0:
+  case GgmlType::iq4_nl:
   case GgmlType::q2_k:
   case GgmlType::q3_k:
   case GgmlType::q4_k:

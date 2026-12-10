@@ -3,13 +3,15 @@
 #include <chrono>
 #include <iostream>
 #include <string_view>
+#include <thread>
 
 int main(int argc,char** argv) {
- if(argc<3||argc>4) {
-  std::cerr<<"usage: blud_bench <model.gguf> <prompt> [max_tokens]\n";
+ if(argc<3||argc>5) {
+  std::cerr<<"usage: blud_bench <model.gguf> <prompt> [max_tokens] [threads]\n";
   return 2;
  }
  unsigned max_tokens=128;
+ unsigned thread_count=0;
  if(argc==4) {
   const std::string_view value(argv[3]);
   const auto parsed=std::from_chars(value.data(),value.data()+value.size(),max_tokens);
@@ -18,9 +20,17 @@ int main(int argc,char** argv) {
    return 2;
   }
  }
+ if(argc==5) {
+  const std::string_view value(argv[4]);
+  const auto parsed=std::from_chars(value.data(),value.data()+value.size(),thread_count);
+  if(parsed.ec!=std::errc{}||parsed.ptr!=value.data()+value.size()||thread_count==0) {
+   std::cerr<<"threads must be a positive integer\n";
+   return 2;
+  }
+ }
  using clock=std::chrono::steady_clock;
  const auto load_start=clock::now();
- auto provider=blud::inference::LlamaCpuProvider::load(argv[1]);
+ auto provider=blud::inference::LlamaCpuProvider::load(argv[1],thread_count);
  const auto load_end=clock::now();
  if(!provider) {
   std::cerr<<"model load failed: "<<provider.error().code<<": "<<provider.error().message<<"\n";
@@ -53,6 +63,7 @@ int main(int argc,char** argv) {
  std::cout<<"model_load_seconds="<<load_seconds<<"\n"
           <<"time_to_first_token_ms="<<ttft_ms<<"\n"
           <<"generation_seconds="<<total_seconds<<"\n"
+          <<"threads="<<(thread_count==0?std::thread::hardware_concurrency():thread_count)<<"\n"
           <<"generated_tokens="<<result.value().generated_tokens<<"\n"
           <<"decode_tokens_per_second="<<decode_rate<<"\n";
  return 0;

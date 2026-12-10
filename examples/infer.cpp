@@ -1,4 +1,4 @@
-#include <blud/inference/llama_cpu.hpp>
+#include <blud/inference/cpu_inference.hpp>
 #include <charconv>
 #include <cerrno>
 #include <cmath>
@@ -145,7 +145,7 @@ int main(int argc,char** argv) {
  }
 
  sampling.temperature=temperature;
- auto provider=blud::inference::LlamaCpuProvider::load(model_path,sampling);
+ auto provider=blud::inference::BludCpuProvider::load(model_path,sampling);
  if(!provider) {
   std::cerr << "Model load failed [" << provider.error().code << "]: "
             << provider.error().message << '\n';

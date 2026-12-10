@@ -30,7 +30,7 @@ int main(int argc,char** argv) {
  }
  using clock=std::chrono::steady_clock;
  const auto load_start=clock::now();
- auto provider=blud::inference::LlamaCpuProvider::load(argv[1],thread_count);
+ auto provider=blud::inference::LlamaCpuProvider::load(argv[1]);
  const auto load_end=clock::now();
  if(!provider) {
   std::cerr<<"model load failed: "<<provider.error().code<<": "<<provider.error().message<<"\n";

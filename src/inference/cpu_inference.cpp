@@ -6,6 +6,8 @@
 #include <limits>
 #include <sstream>
 #include <string_view>
+#include <thread>
+#include <utility>
 
 namespace blud::inference {
 namespace {
@@ -69,6 +71,10 @@ Result<void> BludCpuProvider::initialize(const GgufFile& model,SamplingConfig sa
  architecture_=string_value(model,"general.architecture");
  if(architecture_!="llama"&&architecture_!="mistral"&&architecture_!="qwen2"&&architecture_!="qwen3")
   return Result<void>::failure("model_architecture_unsupported","This native backend supports GGUF Llama, Mistral, Qwen2, and Qwen3 architectures");
+ const auto hardware_threads=std::thread::hardware_concurrency();
+ config_.thread_count=sampling.cpu_threads==0
+     ? (hardware_threads==0?1:hardware_threads)
+     : sampling.cpu_threads;
  const auto metadata_key=[&](std::string_view suffix) { return architecture_+"."+std::string(suffix); };
  auto tokenizer=SentencePieceTokenizer::from_gguf(model);
  if(!tokenizer) return Result<void>::failure(tokenizer.error().code,tokenizer.error().message);
@@ -139,7 +145,7 @@ Result<std::vector<float>> BludCpuProvider::project(const std::string& tensor_na
  std::size_t output_size,std::size_t input_size,const std::vector<float>& input) const {
  if(input.size()!=input_size||!model_)
   return Result<std::vector<float>>::failure("inference_shape","Projection matrix shape does not match input");
- auto output=model_->tensor_matvec(tensor_name,input);
+ auto output=model_->tensor_matvec(tensor_name,input,config_.thread_count);
  if(!output) return output;
  if(output.value().size()!=output_size)
   return Result<std::vector<float>>::failure("inference_shape","Projection output has an unexpected size");
@@ -249,6 +255,17 @@ Result<GenerationResponse> BludCpuProvider::generate(const GenerationRequest& re
  };
  auto cancellation=check_cancelled();
  if(!cancellation) return Result<GenerationResponse>::failure(cancellation.error().code,cancellation.error().message);
+ auto trim_stop=[&](std::string text) {
+  std::size_t cut=std::string::npos;
+  for(const auto& stop:request.stop_sequences) {
+   if(stop.empty()) continue;
+   const auto found=text.find(stop);
+   if(found!=std::string::npos) cut=std::min(cut,found);
+  }
+  const bool stopped=cut!=std::string::npos;
+  if(stopped) text.resize(cut);
+  return std::pair<std::string,bool>{std::move(text),stopped};
+ };
  std::ostringstream prompt;
  bool add_bos=true;
  if(chat_template_.find("[INST]")!=std::string::npos&&chat_template_.find("[/INST]")!=std::string::npos) {
@@ -326,15 +343,17 @@ Result<GenerationResponse> BludCpuProvider::generate(const GenerationRequest& re
   generated.push_back(next.value());
   auto partial=tokenizer_.decode(generated);
   if(!partial) return Result<GenerationResponse>::failure(partial.error().code,partial.error().message);
+  auto trimmed=trim_stop(partial.value());
   if(request.on_partial) {
    try {
-    request.on_partial(partial.value());
+    request.on_partial(trimmed.first);
    } catch(const std::exception& error) {
     return Result<GenerationResponse>::failure("stream_callback_exception",error.what());
    } catch(...) {
     return Result<GenerationResponse>::failure("stream_callback_exception","Streaming callback threw a non-standard exception");
    }
   }
+  if(trimmed.second) break;
   auto result=forward(next.value(),encoded.value().size()+i,cache);
   if(!result) return Result<GenerationResponse>::failure(result.error().code,result.error().message);
   logits=result.take_value();
@@ -343,7 +362,8 @@ Result<GenerationResponse> BludCpuProvider::generate(const GenerationRequest& re
  if(!cancellation) return Result<GenerationResponse>::failure(cancellation.error().code,cancellation.error().message);
  auto decoded=tokenizer_.decode(generated);
  if(!decoded) return Result<GenerationResponse>::failure(decoded.error().code,decoded.error().message);
- auto parsed=parse_tool_output(decoded.value());
+ auto trimmed=trim_stop(decoded.value());
+ auto parsed=parse_tool_output(trimmed.first);
  return Result<GenerationResponse>::success({std::move(parsed.text),std::move(parsed.tool_calls),true,generated.size()});
 }
 } // namespace blud::inference

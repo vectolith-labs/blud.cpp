@@ -28,16 +28,27 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Download pinned MIT-licensed TinyLlama checkpoint
+        id: download
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p build/models
-          model_url="https://huggingface.co/RichardErkhov/nickypro_-_tinyllama-15M-gguf/resolve/a63941ae7ab6b208d6d5de1ba562cec95a355584/tinyllama-15M.Q4_0.gguf"
-          curl --fail --location --retry 3 --retry-all-errors --output build/models/tinyllama-15M.Q4_0.gguf "$model_url"
-          test "$(stat -c %s build/models/tinyllama-15M.Q4_0.gguf)" -gt 10000000
-          sha256sum build/models/tinyllama-15M.Q4_0.gguf | tee build/models/SHA256SUMS
+          revision="a63941ae7ab6b208d6d5de1ba562cec95a355584"
+          repository="https://huggingface.co/RichardErkhov/nickypro_-_tinyllama-15M-gguf/resolve/${revision}"
+          paths=""
+          : > build/models/SHA256SUMS
+          for quant in Q4_0 Q4_1 Q5_0 Q5_1 Q8_0; do
+            filename="tinyllama-15M.${quant}.gguf"
+            curl --fail --location --retry 3 --retry-all-errors \
+              --output "build/models/${filename}" "${repository}/${filename}"
+            test "$(stat -c %s "build/models/${filename}")" -gt 10000000
+            sha256sum "build/models/${filename}" | tee -a build/models/SHA256SUMS
+            if [[ -n "${paths}" ]]; then paths+=";"; fi
+            paths+="${GITHUB_WORKSPACE}/build/models/${filename}"
+          done
+          echo "paths=${paths}" >> "$GITHUB_OUTPUT"
       - name: Configure real-checkpoint test
-        run: cmake -S . -B build/real -DCMAKE_BUILD_TYPE=Release -DBLUD_ENABLE_REAL_MODEL_TESTS=ON -DBLUD_REAL_MODEL_PATH="$GITHUB_WORKSPACE/build/models/tinyllama-15M.Q4_0.gguf"
+        run: cmake -S . -B build/real -DCMAKE_BUILD_TYPE=Release -DBLUD_ENABLE_REAL_MODEL_TESTS=ON -DBLUD_REAL_MODEL_PATHS='${{ steps.download.outputs.paths }}'
       - name: Build BLUD
         run: cmake --build build/real --config Release --parallel 2
       - name: Run unit and real-checkpoint tests
@@ -49,5 +60,5 @@ jobs:
           name: blud-real-model-validation
           path: |
             build/models/SHA256SUMS
-            build/models/tinyllama-15M.Q4_0.gguf
+            build/models/*.gguf
           retention-days: 7

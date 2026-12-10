@@ -2,7 +2,7 @@
 
 Native C++20 runtime and CPU inference engine for BLUD. It loads supported GGUF models directly, tokenizes prompts, samples generated tokens, and exposes a provider-neutral runtime API.
 
-BLUD does not require Python, PyTorch, llama.cpp, or a separate model server.
+BLUD owns the GGUF parser, tokenizer, CPU kernels, sampler, and transformer execution path. It does not require Python, PyTorch, llama.cpp, or a separate model server. Llama and Mistral names below describe GGUF model architectures only; they are compatibility metadata, not runtime dependencies.
 
 ## Build
 
@@ -68,7 +68,7 @@ int main() {
 }
 ```
 
-For direct inference, use `blud::inference::LlamaCpuProvider::load()` and pass a `GenerationRequest` containing user/system messages, token limits, sampling temperature, cancellation, and an optional streaming callback.
+For direct inference, use `blud::inference::BludCpuProvider::load()` and pass a `GenerationRequest` containing user/system messages, token limits, sampling temperature, cancellation, and an optional streaming callback.
 
 ## Tests
 

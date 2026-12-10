@@ -30,7 +30,7 @@ cmake --install build --prefix install
 - Tensor bounds/alignment validation and native F32/F16/BF16/IQ4_NL/Q4_0/Q4_1/Q5_0/Q5_1/Q8_0/Q2_K/Q3_K/Q4_K/Q5_K/Q6_K decoding, including direct quantized embedding-row and matrix-vector operations without expanding model matrices to FP32.
 - GGUF tokenizer with native SentencePiece unigram segmentation, byte fallback, and GPT-2 byte-level BPE merge-rank encoding/decoding.
 - Token sampling with temperature, top-k, nucleus/top-p filtering, repeat penalty and seeded randomness.
-- A native Llama/Mistral CPU decoder with grouped-query attention, Mistral sliding-window support, RMSNorm, RoPE, grouped-query attention, per-layer KV cache, SwiGLU feed-forward blocks and tied/untied output embeddings.
+- A native Llama/Mistral CPU decoder with grouped-query attention, Mistral sliding-window support, RMSNorm, RoPE, per-layer KV cache, SwiGLU feed-forward blocks and tied/untied output embeddings.
 - A concrete `LlamaCpuProvider` implementation of the runtime `ModelProvider` contract, with token-by-token partial output callbacks and cancellation checks during prompt prefill and decoding.
 - Dependency-free CPU kernels: matrix multiplication, RMSNorm, softmax, SiLU, elementwise add/multiply, rotary position embedding and argmax.
 - Provider-neutral runtime interface remains independent of inference implementation.

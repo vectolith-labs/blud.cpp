@@ -55,6 +55,8 @@ public:
     [[nodiscard]] Result<std::vector<float>> tensor_f32(const std::string& name) const;
     [[nodiscard]] Result<std::vector<std::byte>> tensor_bytes(const std::string& name) const;
     [[nodiscard]] Result<std::span<const std::byte>> tensor_data(const std::string& name) const;
+    [[nodiscard]] Result<std::vector<float>> tensor_row(const std::string& name, std::size_t row) const;
+    [[nodiscard]] Result<std::vector<float>> tensor_matvec(const std::string& name, std::span<const float> input) const;
 
 private:
     struct Mapping;

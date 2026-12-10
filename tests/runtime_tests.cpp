@@ -35,6 +35,10 @@ int main() {
         R"(<blud:tool name="bad name">no</blud:tool>)");
     assert(malformed_tool.tool_calls.empty());
     assert(malformed_tool.text == R"(<blud:tool name="bad name">no</blud:tool>)");
+    const auto invalid_json_tool = blud::parse_tool_output(
+        R"(<blud:tool name="echo">{"value":}</blud:tool>)");
+    assert(invalid_json_tool.tool_calls.empty());
+    assert(!invalid_json_tool.text.empty());
     blud::Runtime runtime({.instance_name = "test", .max_agent_steps = 4});
     assert(runtime.state() == blud::RuntimeState::stopped);
     assert(runtime.start());
@@ -54,9 +58,10 @@ int main() {
     auto policy = std::make_shared<AllowTools>();
     assert(tools->add({"echo", "Echo input", false, [](const std::string& s) {
         return blud::Result<std::string>::success(s);
-    }}));
+    }, R"({"type":"object","properties":{"text":{"type":"string"}}})"}));
     const auto tool_descriptions = tools->describe();
     assert(tool_descriptions.size() == 1 && tool_descriptions[0].name == "echo");
+    assert(tool_descriptions[0].parameters_schema == R"({"type":"object","properties":{"text":{"type":"string"}}})");
     provider->use_tool = true;
     blud::Agent agent(provider, memory, tools, policy);
     std::size_t partials = 0;

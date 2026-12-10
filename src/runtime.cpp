@@ -134,7 +134,7 @@ Result<AgentResponse> Agent::run(const std::string& session, const std::string& 
         system_prompt += "\n\nAvailable BLUD tools:\n";
         for (const auto& tool : available_tools) {
             system_prompt += "- " + tool.name + ": " + tool.description;
-            system_prompt += tool.requires_approval ? " (requires explicit approval)" : " (pre-authorized by policy)";
+            system_prompt += tool.requires_approval ? " (explicit approval required)" : " (runtime policy still applies)";
             if (!tool.parameters_schema.empty()) system_prompt += " parameters: " + tool.parameters_schema;
             system_prompt += "\n";
         }

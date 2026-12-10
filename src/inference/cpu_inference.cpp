@@ -1,4 +1,4 @@
-#include "blud/inference/llama_cpu.hpp"
+#include "blud/inference/cpu_inference.hpp"
 #include "blud/inference/kernels.hpp"
 #include "blud/tool_protocol.hpp"
 #include <algorithm>
@@ -55,17 +55,17 @@ void append_tool_calls(std::ostringstream& prompt,const std::vector<ToolCall>& c
   prompt<<"<blud:tool name=\""<<call.name<<"\">\n"<<call.arguments<<"\n</blud:tool>\n";
 }
 }
-Result<std::shared_ptr<LlamaCpuProvider>> LlamaCpuProvider::load(
+Result<std::shared_ptr<BludCpuProvider>> BludCpuProvider::load(
  const std::filesystem::path& path,SamplingConfig sampling) {
  auto model=GgufFile::open(path);
- if(!model) return Result<std::shared_ptr<LlamaCpuProvider>>::failure(model.error().code,model.error().message);
- auto provider=std::shared_ptr<LlamaCpuProvider>(new LlamaCpuProvider());
+ if(!model) return Result<std::shared_ptr<BludCpuProvider>>::failure(model.error().code,model.error().message);
+ auto provider=std::shared_ptr<BludCpuProvider>(new BludCpuProvider());
  provider->model_=std::make_shared<GgufFile>(model.take_value());
  auto initialized=provider->initialize(*provider->model_,sampling);
- if(!initialized) return Result<std::shared_ptr<LlamaCpuProvider>>::failure(initialized.error().code,initialized.error().message);
- return Result<std::shared_ptr<LlamaCpuProvider>>::success(std::move(provider));
+ if(!initialized) return Result<std::shared_ptr<BludCpuProvider>>::failure(initialized.error().code,initialized.error().message);
+ return Result<std::shared_ptr<BludCpuProvider>>::success(std::move(provider));
 }
-Result<void> LlamaCpuProvider::initialize(const GgufFile& model,SamplingConfig sampling) {
+Result<void> BludCpuProvider::initialize(const GgufFile& model,SamplingConfig sampling) {
  architecture_=string_value(model,"general.architecture");
  if(architecture_!="llama"&&architecture_!="mistral")
   return Result<void>::failure("model_architecture_unsupported","This native backend supports GGUF Llama and Mistral architectures");
@@ -89,7 +89,7 @@ Result<void> LlamaCpuProvider::initialize(const GgufFile& model,SamplingConfig s
     config_.embedding_length%config_.attention_head_count!=0||
     config_.attention_head_count%config_.attention_head_count_kv!=0||
     !(config_.rope_frequency_base>0.0f)||!(config_.rms_norm_epsilon>0.0f))
-  return Result<void>::failure("model_config_invalid","Required Llama dimensions or normalization settings are invalid");
+  return Result<void>::failure("model_config_invalid","Required model dimensions or normalization settings are invalid");
  const auto dim=config_.embedding_length,ff=config_.feed_forward_length;
  const auto kv_dim=(dim/config_.attention_head_count)*config_.attention_head_count_kv;
  auto embedding_check=require_matrix(model,token_embeddings_,dim,config_.vocabulary_size);
@@ -127,7 +127,7 @@ Result<void> LlamaCpuProvider::initialize(const GgufFile& model,SamplingConfig s
  sampling_=sampling;
  return Result<void>::success();
 }
-Result<std::vector<float>> LlamaCpuProvider::project(const std::string& tensor_name,
+Result<std::vector<float>> BludCpuProvider::project(const std::string& tensor_name,
  std::size_t output_size,std::size_t input_size,const std::vector<float>& input) const {
  if(input.size()!=input_size||!model_)
   return Result<std::vector<float>>::failure("inference_shape","Projection matrix shape does not match input");
@@ -137,7 +137,7 @@ Result<std::vector<float>> LlamaCpuProvider::project(const std::string& tensor_n
   return Result<std::vector<float>>::failure("inference_shape","Projection output has an unexpected size");
  return output;
 }
-Result<std::vector<float>> LlamaCpuProvider::forward(std::int32_t token,std::size_t position,
+Result<std::vector<float>> BludCpuProvider::forward(std::int32_t token,std::size_t position,
  std::vector<LayerCache>& cache) const {
  const auto dim=config_.embedding_length,head_dim=dim/config_.attention_head_count,ff=config_.feed_forward_length;
  const auto kv_heads=config_.attention_head_count_kv,kv_dim=head_dim*kv_heads;
@@ -211,7 +211,7 @@ Result<std::vector<float>> LlamaCpuProvider::forward(std::int32_t token,std::siz
  if(!final_norm) return Result<std::vector<float>>::failure(final_norm.error().code,final_norm.error().message);
  return project(output_weights_,config_.vocabulary_size,dim,final_norm.value());
 }
-Result<GenerationResponse> LlamaCpuProvider::generate(const GenerationRequest& request) {
+Result<GenerationResponse> BludCpuProvider::generate(const GenerationRequest& request) {
  if(request.messages.empty()||request.max_tokens==0)
   return Result<GenerationResponse>::failure("generation_request_invalid","At least one message and a positive token limit are required");
  const auto check_cancelled=[&]() -> Result<void> {

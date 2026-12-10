@@ -10,12 +10,14 @@ struct ToolDescriptor {
     std::string name;
     std::string description;
     bool requires_approval{true};
+    std::string parameters_schema;
 };
 struct ToolDefinition {
     std::string name;
     std::string description;
     bool requires_approval{true};
     std::function<Result<std::string>(const std::string&)> execute;
+    std::string parameters_schema;
 };
 class ToolPermissionPolicy {
 public:

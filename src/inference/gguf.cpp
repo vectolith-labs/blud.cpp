@@ -18,6 +18,7 @@
 #include <limits>
 #include <set>
 #include <type_traits>
+#include <thread>
 
 namespace blud::inference {
 
@@ -559,7 +560,7 @@ Result<std::vector<float>> GgufFile::tensor_row(const std::string& name,std::siz
  }
  return Result<std::vector<float>>::success(std::move(output));
 }
-Result<std::vector<float>> GgufFile::tensor_matvec(const std::string& name,std::span<const float> input) const {
+Result<std::vector<float>> GgufFile::tensor_matvec(const std::string& name,std::span<const float> input,std::size_t thread_count) const {
  const auto* info=tensor(name);
  if(!info||info->dimensions.size()!=2||input.size()!=info->dimensions[0])
   return Result<std::vector<float>>::failure("tensor_matvec_shape","Matrix dimensions do not match the input vector");
@@ -567,34 +568,57 @@ Result<std::vector<float>> GgufFile::tensor_matvec(const std::string& name,std::
  if(!raw) return Result<std::vector<float>>::failure(raw.error().code,raw.error().message);
  const auto columns=static_cast<std::size_t>(info->dimensions[0]);
  const auto rows=static_cast<std::size_t>(info->dimensions[1]);
- std::vector<double> sums(rows,0.0);
- if(info->type==GgmlType::f32||info->type==GgmlType::f16||info->type==GgmlType::bf16) {
-  const auto row_bytes=columns*(info->type==GgmlType::f32?4U:2U);
-  for(std::size_t row=0;row<rows;++row) {
-   const auto* p=raw.value().data()+row*row_bytes;
-   for(std::size_t col=0;col<columns;++col) {
-    float weight{};
-    if(info->type==GgmlType::f32) std::memcpy(&weight,p+col*4,4);
-    else weight=info->type==GgmlType::f16?read_half(p+col*2):read_bfloat16(p+col*2);
-    sums[row]+=static_cast<double>(weight)*input[col];
-   }
-  }
- } else {
-  BlockLayout layout{};
-  if(!block_layout(info->type,layout))
-   return Result<std::vector<float>>::failure("tensor_type_unsupported","Unsupported tensor type for matrix-vector operation");
+ std::vector<float> output(rows,0.0f);
+ BlockLayout layout{};
+ const bool floating=info->type==GgmlType::f32||info->type==GgmlType::f16||info->type==GgmlType::bf16;
+ if(!floating&&!block_layout(info->type,layout))
+  return Result<std::vector<float>>::failure("tensor_type_unsupported","Unsupported tensor type for matrix-vector operation");
+ const auto worker=[&](std::size_t first_row,std::size_t last_row) {
   std::array<float,256> decoded{};
-  const auto count=static_cast<std::size_t>(info->element_count());
-  for(std::size_t base=0;base<count;base+=layout.elements) {
-   decode_quant_block(info->type,raw.value().data()+(base/layout.elements)*layout.bytes,decoded.data());
-   for(std::size_t i=0;i<layout.elements;++i) {
-    const auto flat=base+i,row=flat/columns,col=flat%columns;
-    sums[row]+=static_cast<double>(decoded[i])*input[col];
+  for(std::size_t row=first_row;row<last_row;++row) {
+   double sum=0.0;
+   const auto start=row*columns,end=start+columns;
+   if(floating) {
+    const auto row_bytes=columns*(info->type==GgmlType::f32?4U:2U);
+    const auto* p=raw.value().data()+row*row_bytes;
+    for(std::size_t col=0;col<columns;++col) {
+     float weight{};
+     if(info->type==GgmlType::f32) std::memcpy(&weight,p+col*4,4);
+     else weight=info->type==GgmlType::f16?read_half(p+col*2):read_bfloat16(p+col*2);
+     sum+=static_cast<double>(weight)*input[col];
+    }
+   } else {
+    const auto first_block=(start/layout.elements)*layout.elements;
+    for(std::size_t base=first_block;base<end;base+=layout.elements) {
+     decode_quant_block(info->type,raw.value().data()+(base/layout.elements)*layout.bytes,decoded.data());
+     for(std::size_t i=0;i<layout.elements;++i) {
+      const auto flat=base+i;
+      if(flat>=start&&flat<end) sum+=static_cast<double>(decoded[i])*input[flat-start];
+     }
+    }
    }
+   output[row]=static_cast<float>(sum);
+  }
+ };
+ if(thread_count==0) {
+  const auto hardware=std::thread::hardware_concurrency();
+  thread_count=hardware==0?1:hardware;
+ }
+ const auto workers=std::min<std::size_t>({thread_count,rows,8});
+ if(workers<=1) worker(0,rows);
+ else {
+  try {
+   std::vector<std::jthread> threads;
+   threads.reserve(workers);
+   for(std::size_t index=0;index<workers;++index) {
+    const auto first=rows*index/workers;
+    const auto last=rows*(index+1)/workers;
+    threads.emplace_back(worker,first,last);
+   }
+  } catch(const std::exception& error) {
+   return Result<std::vector<float>>::failure("tensor_thread_start_failed",error.what());
   }
  }
- std::vector<float> output(rows);
- for(std::size_t row=0;row<rows;++row) output[row]=static_cast<float>(sums[row]);
  return Result<std::vector<float>>::success(std::move(output));
 }
 Result<std::vector<float>> GgufFile::tensor_f32(const std::string& name) const {

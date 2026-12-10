@@ -84,7 +84,7 @@ int main(int argc,char** argv) {
    return 1;
   }
   if(partial_count==0||last_partial!=generated.value().text) {
-   std::cerr<<"streaming callback did not deliver the final cumulative text\\n";
+   std::cerr<<"streaming callback did not deliver the final cumulative text\n";
    return 1;
   }
   if(arg==1) {
@@ -97,7 +97,7 @@ int main(int argc,char** argv) {
    cancel_request.on_partial=[&](std::string_view) { ++emitted; };
    auto cancelled=provider.value()->generate(cancel_request);
    if(cancelled||cancelled.error().code!="generation_cancelled"||emitted==0) {
-    std::cerr<<"generation cancellation was not honored inside decoding\\n";
+    std::cerr<<"generation cancellation was not honored inside decoding\n";
     return 1;
    }
   }

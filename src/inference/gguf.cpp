@@ -107,6 +107,11 @@ bool block_layout(GgmlType type,BlockLayout& b) {
   case GgmlType::q5_0: b={32,22}; return true;
   case GgmlType::q5_1: b={32,24}; return true;
   case GgmlType::q8_0: b={32,34}; return true;
+  case GgmlType::q2_k: b={256,84}; return true;
+  case GgmlType::q3_k: b={256,110}; return true;
+  case GgmlType::q4_k: b={256,144}; return true;
+  case GgmlType::q5_k: b={256,176}; return true;
+  case GgmlType::q6_k: b={256,210}; return true;
  }
  return false;
 }
@@ -115,7 +120,7 @@ bool tensor_size(const GgufTensorInfo& t,std::uint64_t& bytes) {
  const auto n=t.element_count();
  // GGML quantization blocks are laid out independently per row. Checking only
  // the total element count can accept malformed shapes whose rows split blocks.
- if(t.dimensions.empty() || t.dimensions.front()%b.elements!=0 ||
+ if(n==0 || t.dimensions.empty() || t.dimensions.front()%b.elements!=0 ||
     n%b.elements!=0 || n/b.elements>std::numeric_limits<std::uint64_t>::max()/b.bytes) return false;
  bytes=(n/b.elements)*b.bytes; return true;
 }
@@ -161,6 +166,108 @@ void decode_quant_block(GgmlType type,const std::byte* b,float* output) {
  } else if(type==GgmlType::q8_0) {
   for(std::size_t i=0;i<block;++i)
    output[i]=d*static_cast<float>(static_cast<std::int8_t>(std::to_integer<unsigned char>(b[2+i])));
+ } else if(type==GgmlType::q2_k) {
+  const float d_all=read_half(b+80),min_all=read_half(b+82);
+  const auto* scales=reinterpret_cast<const std::uint8_t*>(b);
+  const auto* q=reinterpret_cast<const std::uint8_t*>(b+16);
+  std::size_t out=0,scale_index=0;
+  for(std::size_t n=0;n<256;n+=128) {
+   unsigned shift=0;
+   for(unsigned j=0;j<4;++j) {
+    auto scale=scales[scale_index++];
+    float dl=d_all*static_cast<float>(scale&0x0fU);
+    float ml=min_all*static_cast<float>(scale>>4U);
+    for(unsigned l=0;l<16;++l) output[out++]=dl*static_cast<float>((q[l]>>shift)&3U)-ml;
+    scale=scales[scale_index++];
+    dl=d_all*static_cast<float>(scale&0x0fU);
+    ml=min_all*static_cast<float>(scale>>4U);
+    for(unsigned l=0;l<16;++l) output[out++]=dl*static_cast<float>((q[l+16]>>shift)&3U)-ml;
+    shift+=2;
+   }
+   q+=32;
+  }
+ } else if(type==GgmlType::q3_k) {
+  const auto* hmask=reinterpret_cast<const std::uint8_t*>(b);
+  const auto* q=reinterpret_cast<const std::uint8_t*>(b+32);
+  const auto* scale_bytes=b+96;
+  const float d_all=read_half(b+108);
+  auto load_u32_le=[](const std::byte* p) {
+   std::uint32_t value{}; std::memcpy(&value,p,4);
+   if constexpr(std::endian::native==std::endian::big)
+    value=((value&0x000000ffU)<<24U)|((value&0x0000ff00U)<<8U)|((value&0x00ff0000U)>>8U)|((value&0xff000000U)>>24U);
+   return value;
+  };
+  std::uint32_t aux[4]{load_u32_le(scale_bytes),load_u32_le(scale_bytes+4),load_u32_le(scale_bytes+8),0};
+  constexpr std::uint32_t kmask1=0x03030303U,kmask2=0x0f0f0f0fU;
+  const auto tmp=aux[2];
+  aux[2]=((aux[0]>>4U)&kmask2)|(((tmp>>4U)&kmask1)<<4U);
+  aux[3]=((aux[1]>>4U)&kmask2)|(((tmp>>6U)&kmask1)<<4U);
+  aux[0]=(aux[0]&kmask2)|(((tmp>>0U)&kmask1)<<4U);
+  aux[1]=(aux[1]&kmask2)|(((tmp>>2U)&kmask1)<<4U);
+  const auto* scales=reinterpret_cast<const std::int8_t*>(aux);
+  std::size_t out=0; int scale_index=0; std::uint8_t mask=1;
+  for(std::size_t n=0;n<256;n+=128) {
+   unsigned shift=0;
+   for(unsigned j=0;j<4;++j) {
+    float dl=d_all*static_cast<float>(scales[scale_index++]-32);
+    for(unsigned l=0;l<16;++l)
+     output[out++]=dl*static_cast<float>(static_cast<int>((q[l]>>shift)&3U)-((hmask[l]&mask)?0:4));
+    dl=d_all*static_cast<float>(scales[scale_index++]-32);
+    for(unsigned l=0;l<16;++l)
+     output[out++]=dl*static_cast<float>(static_cast<int>((q[l+16]>>shift)&3U)-((hmask[l+16]&mask)?0:4));
+    shift+=2; mask=static_cast<std::uint8_t>(mask<<1U);
+   }
+   q+=32;
+  }
+ } else if(type==GgmlType::q4_k||type==GgmlType::q5_k) {
+  const float d_all=read_half(b),min_all=read_half(b+2);
+  const auto* scales=reinterpret_cast<const std::uint8_t*>(b+4);
+  const auto get_scale_min=[](unsigned j,const std::uint8_t* packed,std::uint8_t& scale,std::uint8_t& minimum) {
+   if(j<4) { scale=packed[j]&63U; minimum=packed[j+4]&63U; }
+   else {
+    scale=static_cast<std::uint8_t>((packed[j+4]&15U)|((packed[j-4]>>6U)<<4U));
+    minimum=static_cast<std::uint8_t>((packed[j+4]>>4U)|((packed[j]>>6U)<<4U));
+   }
+  };
+  const auto* q=reinterpret_cast<const std::uint8_t*>(b+(type==GgmlType::q4_k?16:48));
+  const auto* high=type==GgmlType::q5_k?reinterpret_cast<const std::uint8_t*>(b+16):nullptr;
+  std::uint8_t mask1=1,mask2=2; unsigned scale_index=0;
+  for(unsigned j=0;j<4;++j) {
+   std::uint8_t s1{},m1{},s2{},m2{};
+   get_scale_min(scale_index++,scales,s1,m1);
+   get_scale_min(scale_index++,scales,s2,m2);
+   const float d1=d_all*s1,min1=min_all*m1,d2=d_all*s2,min2=min_all*m2;
+   for(unsigned l=0;l<32;++l) {
+    unsigned q1=q[l]&15U,q2=q[l]>>4U;
+    if(high) {
+     if(high[l]&mask1) q1+=16U;
+     if(high[l]&mask2) q2+=16U;
+    }
+    output[j*64U+l]=d1*static_cast<float>(q1)-min1;
+    output[j*64U+l+32U]=d2*static_cast<float>(q2)-min2;
+   }
+   q+=32;
+   if(high) { mask1=static_cast<std::uint8_t>(mask1<<2U); mask2=static_cast<std::uint8_t>(mask2<<2U); high+=32; }
+  }
+ } else if(type==GgmlType::q6_k) {
+  const auto* ql=reinterpret_cast<const std::uint8_t*>(b);
+  const auto* qh=reinterpret_cast<const std::uint8_t*>(b+128);
+  const auto* scales=reinterpret_cast<const std::int8_t*>(b+192);
+  const float d_all=read_half(b+208);
+  for(unsigned n=0;n<2;++n) {
+   for(unsigned l=0;l<32;++l) {
+    const int q1=static_cast<int>(ql[l]&15U)|static_cast<int>((qh[l]&3U)<<4U);
+    const int q2=static_cast<int>(ql[l+32]&15U)|static_cast<int>(((qh[l]>>2U)&3U)<<4U);
+    const int q3=static_cast<int>(ql[l]>>4U)|static_cast<int>(((qh[l]>>4U)&3U)<<4U);
+    const int q4=static_cast<int>(ql[l+32]>>4U)|static_cast<int>(((qh[l]>>6U)&3U)<<4U);
+    const unsigned group=l/16U,base=n*8U;
+    output[n*128U+l]=d_all*scales[base+group]*(q1-32);
+    output[n*128U+l+32U]=d_all*scales[base+2U+group]*(q2-32);
+    output[n*128U+l+64U]=d_all*scales[base+4U+group]*(q3-32);
+    output[n*128U+l+96U]=d_all*scales[base+6U+group]*(q4-32);
+   }
+   ql+=64; qh+=32;
+  }
  }
 }
 }

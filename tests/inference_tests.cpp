@@ -26,6 +26,24 @@ void meta_string(std::ofstream& out,const std::string& key,const std::string& va
 void meta_u32(std::ofstream& out,const std::string& key,std::uint32_t value) {
  put_string(out,key); put<std::uint32_t>(out,4); put<std::uint32_t>(out,value);
 }
+void make_q5_gguf(const std::filesystem::path& path) {
+ std::ofstream out(path,std::ios::binary|std::ios::trunc);
+ put<std::uint32_t>(out,0x46554747U); put<std::uint32_t>(out,3);
+ put<std::uint64_t>(out,1); put<std::uint64_t>(out,0);
+ put_string(out,"q5.weight"); put<std::uint32_t>(out,1);
+ put<std::uint64_t>(out,32); put<std::uint32_t>(out,6); put<std::uint64_t>(out,0);
+ const auto current=static_cast<std::uint64_t>(out.tellp());
+ const auto data_start=(current+31U)&~std::uint64_t{31U};
+ for(auto p=current;p<data_start;++p) out.put('\\0');
+ // Q5_0 block: d=1, qh bits set for elements 0 and 8,
+ // all low nibbles zero. Correctly decoded values are 0 at 0/8, -16 elsewhere.
+ const std::array<unsigned char,22> block{
+  0x00,0x3c, 0x01,0x01,0x00,0x00,
+  0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
+  0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00
+ };
+ out.write(reinterpret_cast<const char*>(block.data()),static_cast<std::streamsize>(block.size()));
+}
 void make_gguf(const std::filesystem::path& path) {
  constexpr std::size_t dim=2,vocab=4,ff=2;
  std::vector<Tensor> tensors;
@@ -105,6 +123,17 @@ int main() {
  auto restricted=topk.sample(std::array<float,4>{-1.0f,0.2f,4.0f,1.0f});
  assert(restricted && restricted.value()==2);
  assert(!greedy.sample(std::array<float,0>{}));
+
+ const auto q5_file=std::filesystem::temp_directory_path()/"blud-q5-fixture.gguf";
+ make_q5_gguf(q5_file);
+ auto q5_model=blud::inference::GgufFile::open(q5_file);
+ assert(q5_model);
+ auto q5_values=q5_model.value().tensor_f32("q5.weight");
+ assert(q5_values && q5_values.value().size()==32);
+ assert(std::abs(q5_values.value()[0])<1e-6f);
+ assert(std::abs(q5_values.value()[8])<1e-6f);
+ assert(std::abs(q5_values.value()[9]+16.0f)<1e-6f);
+ std::filesystem::remove(q5_file);
 
  const auto file=std::filesystem::temp_directory_path()/"blud-inference-fixture.gguf";
  make_gguf(file);

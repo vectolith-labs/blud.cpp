@@ -43,9 +43,9 @@ private:
     Result<void> initialize(const GgufFile& model, SamplingConfig sampling);
     Result<std::vector<float>> forward(std::int32_t token, std::size_t position,
         std::vector<LayerCache>& cache) const;
-    Result<std::vector<float>> project(const std::vector<float>& weights,
-        const std::string& tensor_name, std::size_t output_size,
-        std::size_t input_size, const std::vector<float>& input) const;
+    Result<std::vector<float>> project(const std::string& tensor_name,
+        std::size_t output_size, std::size_t input_size,
+        const std::vector<float>& input) const;
 
     LlamaConfig config_;
     SamplingConfig sampling_;

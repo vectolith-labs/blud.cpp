@@ -30,7 +30,9 @@ int main(int argc,char** argv) {
  }
  using clock=std::chrono::steady_clock;
  const auto load_start=clock::now();
- auto provider=blud::inference::BludCpuProvider::load(argv[1]);
+ blud::inference::SamplingConfig sampling{};
+ sampling.cpu_threads=thread_count;
+ auto provider=blud::inference::BludCpuProvider::load(argv[1],sampling);
  const auto load_end=clock::now();
  if(!provider) {
   std::cerr<<"model load failed: "<<provider.error().code<<": "<<provider.error().message<<"\n";

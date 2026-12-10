@@ -147,7 +147,7 @@ void decode_quant_block(GgmlType type,const std::byte* b,float* output) {
    output[i+16]=d*static_cast<float>(packed>>4U)+(affine?m:-8.0f*d);
   }
  } else if(q5) {
-  const auto* high=b+(affine?8:6);
+  const auto* high=b+(affine?4:2);
   const auto* low=high+4;
   for(std::size_t i=0;i<16;++i) {
    const auto mask=static_cast<unsigned char>(1U<<(i%8U));

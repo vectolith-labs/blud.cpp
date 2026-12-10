@@ -21,7 +21,7 @@ enum class GgufValueType : std::uint32_t {
 enum class GgmlType : std::uint32_t {
     f32 = 0, f16 = 1, q4_0 = 2, q4_1 = 3, q5_0 = 6,
     q5_1 = 7, q8_0 = 8, q2_k = 10, q3_k = 11,
-    q4_k = 12, q5_k = 13, q6_k = 14, iq4_nl = 20, bf16 = 30
+    q4_k = 12, q5_k = 13, q6_k = 14, iq4_nl = 20, iq4_xs = 23, bf16 = 30, tq1_0 = 34, tq2_0 = 35
 };
 
 using GgufValue = std::variant<std::uint64_t, std::int64_t, double, bool, std::string>;

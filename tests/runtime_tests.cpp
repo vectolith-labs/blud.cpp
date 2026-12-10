@@ -6,8 +6,11 @@
 class FakeProvider final : public blud::ModelProvider {
 public:
     std::string_view name() const noexcept override { return "fake"; }
-    blud::Result<blud::GenerationResponse> generate(const blud::GenerationRequest&) override {
+    blud::Result<blud::GenerationResponse> generate(const blud::GenerationRequest& request) override {
         ++calls;
+        if (request.on_partial) request.on_partial("partial");
+        if (request.cancelled && request.cancelled())
+            return blud::Result<blud::GenerationResponse>::failure("cancelled", "cancelled during provider generation");
         if (calls == 1 && use_tool)
             return blud::Result<blud::GenerationResponse>::success({"", {{"call-1", tool_name, "hello"}}, false});
         return blud::Result<blud::GenerationResponse>::success({"completed", {}, true});
@@ -43,16 +46,24 @@ int main() {
     }}));
     provider->use_tool = true;
     blud::Agent agent(provider, memory, tools, policy);
-    auto response = agent.run("session-1", "hello");
+    std::size_t partials = 0;
+    auto response = agent.run("session-1", "hello", {}, [&](std::string_view text) {
+        assert(text == "partial");
+        ++partials;
+    });
     assert(response && response.value().text == "completed");
     assert(provider->calls == 2);
+    assert(partials == 2);
     auto history = memory->load("session-1");
     assert(history && history.value().size() == 4);
     assert(history.value()[1].tool_calls.size() == 1);
     assert(runtime.set_agent(std::make_shared<blud::Agent>(agent)));
     assert(runtime.start());
-    auto runtime_response = runtime.run("runtime-session", "hello through runtime");
+    std::size_t runtime_partials = 0;
+    auto runtime_response = runtime.run("runtime-session", "hello through runtime", {},
+        [&](std::string_view text) { assert(text == "partial"); ++runtime_partials; });
     assert(runtime_response && runtime_response.value().text == "completed");
+    assert(runtime_partials == 1);
     runtime.stop();
     assert(!runtime.run("runtime-session", "must fail"));
 
@@ -89,6 +100,10 @@ int main() {
     assert(cancelled.is_cancelled());
     auto cancelled_result = agent.run("session-2", "stop", cancelled);
     assert(!cancelled_result && cancelled_result.error().code == "cancelled");
+    blud::CancellationToken during_generation;
+    auto interrupted = agent.run("session-3", "cancel in provider", during_generation,
+        [&](std::string_view) { during_generation.cancel(); });
+    assert(!interrupted && interrupted.error().code == "cancelled");
     const auto store_root = std::filesystem::temp_directory_path() / "blud-cpp-durable-tests";
     std::filesystem::remove_all(store_root);
     {

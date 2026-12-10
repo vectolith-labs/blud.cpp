@@ -1,5 +1,6 @@
 #include "blud/inference/llama_cpu.hpp"
 #include "blud/inference/kernels.hpp"
+#include "blud/tool_protocol.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -249,6 +250,7 @@ Result<GenerationResponse> LlamaCpuProvider::generate(const GenerationRequest& r
  if(!cancellation) return Result<GenerationResponse>::failure(cancellation.error().code,cancellation.error().message);
  auto decoded=tokenizer_.decode(generated);
  if(!decoded) return Result<GenerationResponse>::failure(decoded.error().code,decoded.error().message);
- return Result<GenerationResponse>::success({decoded.take_value(),{},true});
+ auto parsed=parse_tool_output(decoded.value());
+ return Result<GenerationResponse>::success({std::move(parsed.text),std::move(parsed.tool_calls),true});
 }
 } // namespace blud::inference

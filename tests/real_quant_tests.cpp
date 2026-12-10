@@ -54,8 +54,9 @@ int main(int argc,char** argv) {
     std::vector<float> input(columns);
     for(std::size_t i=0;i<columns;++i) input[i]=std::sin(static_cast<float>(i+1))*0.01f;
     auto direct=model.value().tensor_matvec(name,input);
+    auto scalar=model.value().tensor_matvec(name,input,1);
     auto row=model.value().tensor_row(name,0);
-    if(!direct||!row) {
+    if(!direct||!scalar||!row) {
      std::cerr<<"direct K-quant matrix operation failed for "<<name<<"\n";
      return 1;
     }
@@ -66,6 +67,10 @@ int main(int argc,char** argv) {
      }
     }
     for(std::size_t r=0;r<direct.value().size();++r) {
+     if(std::abs(direct.value()[r]-scalar.value()[r])>1.0e-5f) {
+      std::cerr<<"parallel and single-thread matvec disagree for "<<name<<" row "<<r<<"\n";
+      return 1;
+     }
      double reference=0.0;
      for(std::size_t col=0;col<columns;++col)
       reference+=static_cast<double>(decoded.value()[r*columns+col])*input[col];

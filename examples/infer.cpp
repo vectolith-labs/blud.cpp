@@ -131,7 +131,7 @@ int main(int argc,char** argv) {
     return 2;
    }
   } else if(model_path.empty()) {
-   model_path=argument;
+   model_path=std::filesystem::path(std::string(argument));
   } else {
    if(!prompt.empty()) prompt.push_back(' ');
    prompt.append(argument);

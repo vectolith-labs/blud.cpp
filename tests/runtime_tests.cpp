@@ -24,16 +24,17 @@ public:
     bool authorize(const blud::ToolDefinition&, const blud::ToolCall&) const override { return true; }
 };
 int main() {
-    const auto parsed_tool = blud::parse_tool_output(
-        "before<blud:tool name=\\"echo\\">\\n{\\"value\\":42}\\n</blud:tool>after");
+    const auto parsed_tool = blud::parse_tool_output(R"(before<blud:tool name="echo">
+{"value":42}
+</blud:tool>after)");
     assert(parsed_tool.text == "beforeafter");
     assert(parsed_tool.tool_calls.size() == 1);
     assert(parsed_tool.tool_calls[0].name == "echo");
-    assert(parsed_tool.tool_calls[0].arguments == "{\\"value\\":42}");
+    assert(parsed_tool.tool_calls[0].arguments == R"({"value":42})");
     const auto malformed_tool = blud::parse_tool_output(
-        "<blud:tool name=\\"bad name\\">no</blud:tool>");
+        R"(<blud:tool name="bad name">no</blud:tool>)");
     assert(malformed_tool.tool_calls.empty());
-    assert(malformed_tool.text == "<blud:tool name=\\"bad name\\">no</blud:tool>");
+    assert(malformed_tool.text == R"(<blud:tool name="bad name">no</blud:tool>)");
     blud::Runtime runtime({.instance_name = "test", .max_agent_steps = 4});
     assert(runtime.state() == blud::RuntimeState::stopped);
     assert(runtime.start());

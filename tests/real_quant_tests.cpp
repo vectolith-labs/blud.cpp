@@ -37,12 +37,13 @@ int main(int argc,char** argv) {
   for(const auto& [name,tensor]:model.value().tensors()) {
    if(tensor.type!=expected) continue;
    found=true;
+   if(tensor.dimensions.size()!=2) continue;
    auto decoded=model.value().tensor_f32(name);
    if(!decoded) {
     std::cerr<<"K-quant decode failed for "<<name<<": "<<decoded.error().message<<"\n";
     return 1;
    }
-   if(tensor.dimensions.size()==2&&!validated) {
+   if(!validated) {
     const auto columns=static_cast<std::size_t>(tensor.dimensions[0]);
     std::vector<float> input(columns);
     for(std::size_t i=0;i<columns;++i) input[i]=std::sin(static_cast<float>(i+1))*0.01f;
@@ -68,15 +69,14 @@ int main(int argc,char** argv) {
      }
     }
     validated=true;
+    break;
    }
-   break;
   }
-  if(!found) {
+  if(!found||!validated) {
    std::cerr<<"real fixture does not contain the expected K-quant tensor type: "<<filename<<"\n";
    return 1;
   }
-  std::cout<<"validated real quantization "<<filename
-           <<" tensor_operations="<<(validated?"row+matvec":"decode-only")<<"\n";
+  std::cout<<"validated real quantization "<<filename<<" tensor_operations=row+matvec\n";
  }
  return 0;
 }

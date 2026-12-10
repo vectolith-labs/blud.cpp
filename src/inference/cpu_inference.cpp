@@ -67,8 +67,8 @@ Result<std::shared_ptr<BludCpuProvider>> BludCpuProvider::load(
 }
 Result<void> BludCpuProvider::initialize(const GgufFile& model,SamplingConfig sampling) {
  architecture_=string_value(model,"general.architecture");
- if(architecture_!="llama"&&architecture_!="mistral")
-  return Result<void>::failure("model_architecture_unsupported","This native backend supports GGUF Llama and Mistral architectures");
+ if(architecture_!="llama"&&architecture_!="mistral"&&architecture_!="qwen2")
+  return Result<void>::failure("model_architecture_unsupported","This native backend supports GGUF Llama, Mistral, and Qwen2 architectures");
  const auto metadata_key=[&](std::string_view suffix) { return architecture_+"."+std::string(suffix); };
  auto tokenizer=SentencePieceTokenizer::from_gguf(model);
  if(!tokenizer) return Result<void>::failure(tokenizer.error().code,tokenizer.error().message);

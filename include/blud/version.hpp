@@ -1,2 +1,2 @@
 #pragma once
-namespace blud { inline constexpr const char* version = "0.6.0"; }
+namespace blud { inline constexpr const char* version = "0.7.0"; }

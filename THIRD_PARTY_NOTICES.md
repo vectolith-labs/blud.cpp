@@ -1,7 +1,8 @@
 Third-party notices
 
 The static IQ3 lookup tables in src/inference/quant_tables.hpp are derived from
-the ggml quantization tables distributed with ggml-org/llama.cpp.
+the ggml quantization tables distributed with ggml-org/llama.cpp
+(https://github.com/ggml-org/llama.cpp/blob/master/ggml/src/ggml-common.h).
 
 Copyright (c) 2023-2026 The ggml authors
 

@@ -27,7 +27,7 @@ cmake --install build --prefix install
 
 - GGUF v2/v3 header, metadata and tensor descriptor parsing over read-only OS memory mappings (POSIX `mmap` and Windows file mappings), without copying the model file into heap memory.
 - Scalar metadata and typed metadata arrays, including tokenizer vocabulary arrays.
-- Tensor bounds/alignment validation and native F32/F16/BF16/IQ3_XXS/IQ3_S/IQ4_NL/IQ4_XS/TQ1_0/TQ2_0/Q4_0/Q4_1/Q5_0/Q5_1/Q8_0/Q2_K/Q3_K/Q4_K/Q5_K/Q6_K decoding, including direct quantized embedding-row and matrix-vector operations without expanding model matrices to FP32.
+- Tensor bounds/alignment validation and native F32/F16/BF16/IQ3_XXS/IQ3_S/IQ4_NL/IQ4_XS/TQ1_0/TQ2_0/Q4_0/Q4_1/Q5_0/Q5_1/Q8_0/Q8_K/Q2_K/Q3_K/Q4_K/Q5_K/Q6_K decoding, including direct quantized embedding-row and matrix-vector operations without expanding model matrices to FP32.
 - GGUF tokenizer with native SentencePiece unigram segmentation, byte fallback, and GPT-2 byte-level BPE merge-rank encoding/decoding.
 - Token sampling with temperature, top-k, nucleus/top-p filtering, repeat penalty and seeded randomness.
 - A native Llama/Mistral CPU decoder with grouped-query attention, Mistral sliding-window support, RMSNorm, RoPE, per-layer KV cache, SwiGLU feed-forward blocks and tied/untied output embeddings.

@@ -46,6 +46,13 @@ jobs:
             if [[ -n "${paths}" ]]; then paths+=";"; fi
             paths+="${GITHUB_WORKSPACE}/build/models/${filename}"
           done
+          smollm_revision="d948db3614be18259a175aafd7689a70f1cb4e2f"
+          smollm_url="https://huggingface.co/QuantFactory/SmolLM2-135M-GGUF/resolve/${smollm_revision}/SmolLM2-135M.Q4_0.gguf"
+          smollm_file="build/models/SmolLM2-135M.Q4_0.gguf"
+          curl --fail --location --retry 3 --retry-all-errors --output "${smollm_file}" "${smollm_url}"
+          test "$(stat -c %s "${smollm_file}")" -gt 80000000
+          sha256sum "${smollm_file}" | tee -a build/models/SHA256SUMS
+          paths+=";${GITHUB_WORKSPACE}/${smollm_file}"
           echo "paths=${paths}" >> "$GITHUB_OUTPUT"
       - name: Configure real-checkpoint test
         run: cmake -S . -B build/real -DCMAKE_BUILD_TYPE=Release -DBLUD_ENABLE_REAL_MODEL_TESTS=ON -DBLUD_REAL_MODEL_PATHS='${{ steps.download.outputs.paths }}'

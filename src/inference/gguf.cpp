@@ -1,4 +1,5 @@
 #include "blud/inference/gguf.hpp"
+#include "quant_tables.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -108,6 +109,8 @@ bool block_layout(GgmlType type,BlockLayout& b) {
   case GgmlType::q5_0: b={32,22}; return true;
   case GgmlType::q5_1: b={32,24}; return true;
   case GgmlType::q8_0: b={32,34}; return true;
+  case GgmlType::iq3_xxs: b={256,98}; return true;
+  case GgmlType::iq3_s: b={256,110}; return true;
   case GgmlType::iq4_nl: b={32,18}; return true;
   case GgmlType::iq4_xs: b={256,140}; return true;
   case GgmlType::tq1_0: b={256,54}; return true;
@@ -185,6 +188,67 @@ void decode_quant_block(GgmlType type,const std::byte* b,float* output) {
    const auto packed=std::to_integer<unsigned char>(b[2+i]);
    output[i]=d*static_cast<float>(values[packed&15U]);
    output[i+16]=d*static_cast<float>(values[packed>>4U]);
+  }
+ } else if(type==GgmlType::iq3_xxs) {
+  const float d_all=read_half(b);
+  const auto* qs=reinterpret_cast<const std::uint8_t*>(b+2);
+  const auto* scales_and_signs=qs+64;
+  auto load_u32_le=[](const std::byte* p) {
+   std::uint32_t value{}; std::memcpy(&value,p,4);
+   if constexpr(std::endian::native==std::endian::big)
+    value=((value&0x000000ffU)<<24U)|((value&0x0000ff00U)<<8U)|((value&0x00ff0000U)>>8U)|((value&0xff000000U)>>24U);
+   return value;
+  };
+  std::size_t out=0;
+  for(unsigned ib32=0;ib32<8;++ib32) {
+   const auto aux=load_u32_le(reinterpret_cast<const std::byte*>(scales_and_signs+4U*ib32));
+   const float db=d_all*(0.5f+static_cast<float>(aux>>28U))*0.5f;
+   for(unsigned l=0;l<4;++l) {
+    const auto signs=detail::ksigns_iq2xs[(aux>>(7U*l))&127U];
+    const auto grid1=detail::iq3xxs_grid[qs[2U*l]];
+    const auto grid2=detail::iq3xxs_grid[qs[2U*l+1U]];
+    for(unsigned j=0;j<4;++j) {
+     const float sign1=(signs&(1U<<j))?-1.0f:1.0f;
+     const float sign2=(signs&(1U<<(j+4U)))?-1.0f:1.0f;
+     output[out+j]=db*static_cast<float>((grid1>>(8U*j))&255U)*sign1;
+     output[out+j+4U]=db*static_cast<float>((grid2>>(8U*j))&255U)*sign2;
+    }
+    out+=8;
+   }
+   qs+=8;
+  }
+ } else if(type==GgmlType::iq3_s) {
+  const float d_all=read_half(b);
+  const auto* qs=reinterpret_cast<const std::uint8_t*>(b+2);
+  const auto* qh=qs+64;
+  const auto* signs=qh+8;
+  const auto* scales=signs+32;
+  std::size_t out=0;
+  for(unsigned ib32=0;ib32<8;ib32+=2) {
+   const float db1=d_all*static_cast<float>(1U+2U*(scales[ib32/2U]&15U));
+   const float db2=d_all*static_cast<float>(1U+2U*(scales[ib32/2U]>>4U));
+   for(unsigned l=0;l<4;++l) {
+    const auto index1=static_cast<unsigned>(qs[2U*l])|((static_cast<unsigned>(qh[0])<<(8U-2U*l))&256U);
+    const auto index2=static_cast<unsigned>(qs[2U*l+1U])|((static_cast<unsigned>(qh[0])<<(7U-2U*l))&256U);
+    const auto grid1=detail::iq3s_grid[index1],grid2=detail::iq3s_grid[index2];
+    for(unsigned j=0;j<4;++j) {
+     output[out+j]=db1*static_cast<float>((grid1>>(8U*j))&255U)*((signs[l]&(1U<<j))?-1.0f:1.0f);
+     output[out+j+4U]=db1*static_cast<float>((grid2>>(8U*j))&255U)*((signs[l]&(1U<<(j+4U)))?-1.0f:1.0f);
+    }
+    out+=8;
+   }
+   qs+=8; signs+=4;
+   for(unsigned l=0;l<4;++l) {
+    const auto index1=static_cast<unsigned>(qs[2U*l])|((static_cast<unsigned>(qh[1])<<(8U-2U*l))&256U);
+    const auto index2=static_cast<unsigned>(qs[2U*l+1U])|((static_cast<unsigned>(qh[1])<<(7U-2U*l))&256U);
+    const auto grid1=detail::iq3s_grid[index1],grid2=detail::iq3s_grid[index2];
+    for(unsigned j=0;j<4;++j) {
+     output[out+j]=db2*static_cast<float>((grid1>>(8U*j))&255U)*((signs[l]&(1U<<j))?-1.0f:1.0f);
+     output[out+j+4U]=db2*static_cast<float>((grid2>>(8U*j))&255U)*((signs[l]&(1U<<(j+4U)))?-1.0f:1.0f);
+    }
+    out+=8;
+   }
+   qh+=2; qs+=8; signs+=4;
   }
  } else if(type==GgmlType::iq4_xs) {
   constexpr std::array<std::int8_t,16> values{-127,-104,-83,-65,-49,-35,-22,-10,1,13,25,38,53,69,89,113};
@@ -543,6 +607,8 @@ Result<std::vector<float>> GgufFile::tensor_f32(const std::string& name) const {
   case GgmlType::q5_0:
   case GgmlType::q5_1:
   case GgmlType::q8_0:
+  case GgmlType::iq3_xxs:
+  case GgmlType::iq3_s:
   case GgmlType::iq4_nl:
   case GgmlType::iq4_xs:
   case GgmlType::tq1_0:

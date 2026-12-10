@@ -28,6 +28,7 @@ int main(int argc,char** argv) {
   else if(filename.find("Q4_K")!=std::string::npos) expected=blud::inference::GgmlType::q4_k;
   else if(filename.find("Q5_K")!=std::string::npos) expected=blud::inference::GgmlType::q5_k;
   else if(filename.find("Q6_K")!=std::string::npos) expected=blud::inference::GgmlType::q6_k;
+  else if(filename.find("IQ4_NL")!=std::string::npos) expected=blud::inference::GgmlType::iq4_nl;
   else if(filename.find("BF16")!=std::string::npos) expected=blud::inference::GgmlType::bf16;
   else {
    std::cerr<<"unrecognized real K-quant fixture name: "<<filename<<"\n";

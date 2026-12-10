@@ -133,6 +133,35 @@ float read_half(const std::byte* p) {
  if constexpr(std::endian::native==std::endian::big) h=static_cast<std::uint16_t>((h>>8U)|(h<<8U));
  return half_to_float(h);
 }
+void decode_quant_block(GgmlType type,const std::byte* b,float* output) {
+ constexpr std::size_t block=32;
+ const bool q4=type==GgmlType::q4_0||type==GgmlType::q4_1;
+ const bool q5=type==GgmlType::q5_0||type==GgmlType::q5_1;
+ const bool affine=type==GgmlType::q4_1||type==GgmlType::q5_1;
+ const float d=read_half(b),m=affine?read_half(b+2):0.0f;
+ if(q4) {
+  const auto* qs=b+(affine?4:2);
+  for(std::size_t i=0;i<16;++i) {
+   const auto packed=std::to_integer<unsigned char>(qs[i]);
+   output[i]=d*static_cast<float>(packed&15U)+(affine?m:-8.0f*d);
+   output[i+16]=d*static_cast<float>(packed>>4U)+(affine?m:-8.0f*d);
+  }
+ } else if(q5) {
+  const auto* high=b+(affine?8:6);
+  const auto* low=high+4;
+  for(std::size_t i=0;i<16;++i) {
+   const auto mask=static_cast<unsigned char>(1U<<(i%8U));
+   const auto packed=std::to_integer<unsigned char>(low[i]);
+   const int a=static_cast<int>(packed&15U)+((std::to_integer<unsigned char>(high[i/8])&mask)?16:0);
+   const int z=static_cast<int>(packed>>4U)+((std::to_integer<unsigned char>(high[i/8+2])&mask)?16:0);
+   output[i]=d*static_cast<float>(a)+(affine?m:-16.0f*d);
+   output[i+16]=d*static_cast<float>(z)+(affine?m:-16.0f*d);
+  }
+ } else if(type==GgmlType::q8_0) {
+  for(std::size_t i=0;i<block;++i)
+   output[i]=d*static_cast<float>(static_cast<std::int8_t>(std::to_integer<unsigned char>(b[2+i])));
+ }
+}
 }
 std::uint64_t GgufTensorInfo::element_count() const noexcept {
  std::uint64_t count=1;
@@ -249,6 +278,72 @@ Result<std::vector<std::byte>> GgufFile::tensor_bytes(const std::string& name) c
  if(!view) return Result<std::vector<std::byte>>::failure(view.error().code,view.error().message);
  return Result<std::vector<std::byte>>::success(
   std::vector<std::byte>(view.value().begin(),view.value().end()));
+}
+Result<std::vector<float>> GgufFile::tensor_row(const std::string& name,std::size_t row) const {
+ const auto* info=tensor(name);
+ if(!info||info->dimensions.size()!=2||row>=info->dimensions[1])
+  return Result<std::vector<float>>::failure("tensor_row_invalid","Tensor row is outside a two-dimensional tensor");
+ auto raw=tensor_data(name);
+ if(!raw) return Result<std::vector<float>>::failure(raw.error().code,raw.error().message);
+ const auto columns=static_cast<std::size_t>(info->dimensions[0]);
+ const auto row_bytes=raw.value().size()/static_cast<std::size_t>(info->dimensions[1]);
+ const auto* p=raw.value().data()+row*row_bytes;
+ std::vector<float> output(columns);
+ if(info->type==GgmlType::f32) {
+  std::memcpy(output.data(),p,columns*sizeof(float));
+ } else if(info->type==GgmlType::f16) {
+  for(std::size_t i=0;i<columns;++i) output[i]=read_half(p+i*2);
+ } else {
+  BlockLayout layout{};
+  if(!block_layout(info->type,layout)||columns%layout.elements!=0)
+   return Result<std::vector<float>>::failure("tensor_type_unsupported","Unsupported tensor type for row decoding");
+  std::array<float,32> decoded{};
+  for(std::size_t base=0;base<columns;base+=layout.elements) {
+   decode_quant_block(info->type,p+(base/layout.elements)*layout.bytes,decoded.data());
+   std::copy_n(decoded.data(),layout.elements,output.data()+base);
+  }
+ }
+ return Result<std::vector<float>>::success(std::move(output));
+}
+Result<std::vector<float>> GgufFile::tensor_matvec(const std::string& name,std::span<const float> input) const {
+ const auto* info=tensor(name);
+ if(!info||info->dimensions.size()!=2||input.size()!=info->dimensions[0])
+  return Result<std::vector<float>>::failure("tensor_matvec_shape","Matrix dimensions do not match the input vector");
+ auto raw=tensor_data(name);
+ if(!raw) return Result<std::vector<float>>::failure(raw.error().code,raw.error().message);
+ const auto columns=static_cast<std::size_t>(info->dimensions[0]);
+ const auto rows=static_cast<std::size_t>(info->dimensions[1]);
+ const auto row_bytes=raw.value().size()/rows;
+ std::vector<float> output(rows,0.0f);
+ if(info->type==GgmlType::f32||info->type==GgmlType::f16) {
+  for(std::size_t row=0;row<rows;++row) {
+   const auto* p=raw.value().data()+row*row_bytes;
+   double sum=0.0;
+   for(std::size_t col=0;col<columns;++col) {
+    const float weight=info->type==GgmlType::f32
+     ? [&] { float value{}; std::memcpy(&value,p+col*4,4); return value; }()
+     : read_half(p+col*2);
+    sum+=static_cast<double>(weight)*input[col];
+   }
+   output[row]=static_cast<float>(sum);
+  }
+ } else {
+  BlockLayout layout{};
+  if(!block_layout(info->type,layout)||columns%layout.elements!=0)
+   return Result<std::vector<float>>::failure("tensor_type_unsupported","Unsupported tensor type for matrix-vector operation");
+  std::array<float,32> decoded{};
+  for(std::size_t row=0;row<rows;++row) {
+   const auto* p=raw.value().data()+row*row_bytes;
+   double sum=0.0;
+   for(std::size_t base=0;base<columns;base+=layout.elements) {
+    decode_quant_block(info->type,p+(base/layout.elements)*layout.bytes,decoded.data());
+    for(std::size_t i=0;i<layout.elements;++i)
+     sum+=static_cast<double>(decoded[i])*input[base+i];
+   }
+   output[row]=static_cast<float>(sum);
+  }
+ }
+ return Result<std::vector<float>>::success(std::move(output));
 }
 Result<std::vector<float>> GgufFile::tensor_f32(const std::string& name) const {
  const auto* info=tensor(name);

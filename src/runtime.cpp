@@ -46,7 +46,7 @@ std::vector<ToolDescriptor> ToolRegistry::describe() const {
     std::vector<ToolDescriptor> descriptions;
     descriptions.reserve(tools_.size());
     for (const auto& [name, tool] : tools_)
-        descriptions.push_back({name, tool.description, tool.requires_approval});
+        descriptions.push_back({name, tool.description, tool.requires_approval, tool.parameters_schema});
     return descriptions;
 }
 
@@ -134,7 +134,9 @@ Result<AgentResponse> Agent::run(const std::string& session, const std::string& 
         system_prompt += "\n\nAvailable BLUD tools:\n";
         for (const auto& tool : available_tools) {
             system_prompt += "- " + tool.name + ": " + tool.description;
-            system_prompt += tool.requires_approval ? " (requires explicit approval)\n" : " (pre-authorized by policy)\n";
+            system_prompt += tool.requires_approval ? " (requires explicit approval)" : " (pre-authorized by policy)";
+            if (!tool.parameters_schema.empty()) system_prompt += " parameters: " + tool.parameters_schema;
+            system_prompt += "\n";
         }
         system_prompt +=
             "\nTo request a tool, emit exactly this block and nothing else in the block:\n"

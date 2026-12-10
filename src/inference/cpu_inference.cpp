@@ -67,8 +67,8 @@ Result<std::shared_ptr<BludCpuProvider>> BludCpuProvider::load(
 }
 Result<void> BludCpuProvider::initialize(const GgufFile& model,SamplingConfig sampling) {
  architecture_=string_value(model,"general.architecture");
- if(architecture_!="llama"&&architecture_!="mistral"&&architecture_!="qwen2")
-  return Result<void>::failure("model_architecture_unsupported","This native backend supports GGUF Llama, Mistral, and Qwen2 architectures");
+ if(architecture_!="llama"&&architecture_!="mistral"&&architecture_!="qwen2"&&architecture_!="qwen3")
+  return Result<void>::failure("model_architecture_unsupported","This native backend supports GGUF Llama, Mistral, Qwen2, and Qwen3 architectures");
  const auto metadata_key=[&](std::string_view suffix) { return architecture_+"."+std::string(suffix); };
  auto tokenizer=SentencePieceTokenizer::from_gguf(model);
  if(!tokenizer) return Result<void>::failure(tokenizer.error().code,tokenizer.error().message);
@@ -90,7 +90,7 @@ Result<void> BludCpuProvider::initialize(const GgufFile& model,SamplingConfig sa
     config_.attention_head_count%config_.attention_head_count_kv!=0||
     !(config_.rope_frequency_base>0.0f)||!(config_.rms_norm_epsilon>0.0f))
   return Result<void>::failure("model_config_invalid","Required model dimensions or normalization settings are invalid");
- const auto dim=config_.embedding_length,ff=config_.feed_forward_length;
+ const auto dim=config_.embedding_length,head_dim=dim/config_.attention_head_count,ff=config_.feed_forward_length;
  const auto kv_dim=(dim/config_.attention_head_count)*config_.attention_head_count_kv;
  auto embedding_check=require_matrix(model,token_embeddings_,dim,config_.vocabulary_size);
  if(!embedding_check) return embedding_check;
@@ -114,6 +114,14 @@ Result<void> BludCpuProvider::initialize(const GgufFile& model,SamplingConfig sa
    return require_matrix(model,target,input,output);
   };
   auto result=load_norm("attn_norm.weight",layer.attention_norm); if(!result) return result;
+  if(architecture_=="qwen3") {
+   auto q_norm=require_tensor(model,layer_name(i,"attn_q_norm.weight"),{head_dim});
+   if(!q_norm) return Result<void>::failure(q_norm.error().code,q_norm.error().message);
+   layer.query_norm=q_norm.take_value();
+   auto k_norm=require_tensor(model,layer_name(i,"attn_k_norm.weight"),{head_dim});
+   if(!k_norm) return Result<void>::failure(k_norm.error().code,k_norm.error().message);
+   layer.key_norm=k_norm.take_value();
+  }
   result=load_matrix("attn_q.weight",dim,dim,layer.query); if(!result) return result;
   result=load_matrix("attn_k.weight",dim,kv_dim,layer.key); if(!result) return result;
   result=load_matrix("attn_v.weight",dim,kv_dim,layer.value); if(!result) return result;
@@ -154,6 +162,20 @@ Result<std::vector<float>> BludCpuProvider::forward(std::int32_t token,std::size
   auto k=project(w.key,kv_dim,dim,normalized.value());
   auto v=project(w.value,kv_dim,dim,normalized.value());
   if(!q||!k||!v) return Result<std::vector<float>>::failure("inference_projection","Attention projection failed");
+  if(!w.query_norm.empty()) {
+   for(std::size_t head=0;head<config_.attention_head_count;++head) {
+    std::vector<float> q_head(q.value().begin()+static_cast<std::ptrdiff_t>(head*head_dim),q.value().begin()+static_cast<std::ptrdiff_t>((head+1)*head_dim));
+    auto normalized_q=CpuKernels::rms_norm(q_head,w.query_norm,config_.rms_norm_epsilon);
+    if(!normalized_q) return Result<std::vector<float>>::failure(normalized_q.error().code,normalized_q.error().message);
+    std::copy(normalized_q.value().begin(),normalized_q.value().end(),q.value().begin()+static_cast<std::ptrdiff_t>(head*head_dim));
+   }
+   for(std::size_t head=0;head<kv_heads;++head) {
+    std::vector<float> k_head(k.value().begin()+static_cast<std::ptrdiff_t>(head*head_dim),k.value().begin()+static_cast<std::ptrdiff_t>((head+1)*head_dim));
+    auto normalized_k=CpuKernels::rms_norm(k_head,w.key_norm,config_.rms_norm_epsilon);
+    if(!normalized_k) return Result<std::vector<float>>::failure(normalized_k.error().code,normalized_k.error().message);
+    std::copy(normalized_k.value().begin(),normalized_k.value().end(),k.value().begin()+static_cast<std::ptrdiff_t>(head*head_dim));
+   }
+  }
   auto qr=CpuKernels::rope(q.value(),config_.attention_head_count,head_dim,position,config_.rope_frequency_base);
   auto kr=CpuKernels::rope(k.value(),kv_heads,head_dim,position,config_.rope_frequency_base);
   if(!qr||!kr) return Result<std::vector<float>>::failure("inference_rope","Rotary embedding failed");

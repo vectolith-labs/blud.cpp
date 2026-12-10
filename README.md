@@ -2,7 +2,7 @@
 
 Native C++20 agent runtime and inference engine for BLUD.
 
-Version 0.7.0 contains BLUD's native C++20 agent runtime and an in-process Llama-family CPU inference path. The runtime, model loading, tokenizer, sampler, tensor operations, task execution, memory and tool policy belong to BLUD; this repository does not wrap or delegate inference to Python, PyTorch, llama.cpp, or a model server.
+Version 0.8.0 contains BLUD's native C++20 agent runtime and an in-process Llama-family CPU inference path. The runtime, model loading, tokenizer, sampler, tensor operations, task execution, memory and tool policy belong to BLUD; this repository does not wrap or delegate inference to Python, PyTorch, llama.cpp, or a model server.
 
 ## Build
 

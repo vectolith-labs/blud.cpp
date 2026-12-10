@@ -11,6 +11,7 @@
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 namespace {
 void usage(std::ostream& out) {
@@ -22,6 +23,8 @@ void usage(std::ostream& out) {
      << "  --top-p F            Nucleus probability threshold (default: 0.95)\n"
      << "  --repeat-penalty F   Repetition penalty (default: 1.0)\n"
      << "  --seed N              Deterministic sampling seed (default: 0)\n"
+     << "  --threads N           Native CPU worker count (default: hardware concurrency)\n"
+     << "  --stop TEXT           Stop before TEXT; may be repeated\n"
      << "  --system TEXT         Optional system message\n"
      << "  --help                Show this help\n";
 }
@@ -75,6 +78,7 @@ int main(int argc,char** argv) {
  float temperature=0.7f;
  blud::inference::SamplingConfig sampling{};
  std::string system_prompt;
+ std::vector<std::string> stop_sequences;
  std::filesystem::path model_path;
  std::string prompt;
 
@@ -122,6 +126,19 @@ int main(int argc,char** argv) {
      std::cerr << "--seed must be an unsigned integer\n";
      return 2;
     }
+   } else if(argument=="--threads") {
+    unsigned parsed=0;
+    if(!take_value(argc,argv,index,argument,value)||!parse_unsigned(value,parsed)||parsed==0) {
+     std::cerr << "--threads must be a positive integer\n";
+     return 2;
+    }
+    sampling.cpu_threads=parsed;
+   } else if(argument=="--stop") {
+    if(!take_value(argc,argv,index,argument,value)||value.empty()) {
+     std::cerr << "--stop requires a non-empty value\n";
+     return 2;
+    }
+    stop_sequences.emplace_back(value);
    } else if(argument=="--system") {
     if(!take_value(argc,argv,index,argument,value)) return 2;
     system_prompt=std::string(value);
@@ -158,6 +175,7 @@ int main(int argc,char** argv) {
  request.messages.push_back({blud::MessageRole::user,std::move(prompt),{}, {}, {}});
  request.max_tokens=max_tokens;
  request.temperature=temperature;
+ request.stop_sequences=std::move(stop_sequences);
  std::string streamed;
  request.on_partial=[&](std::string_view partial) {
   if(partial.size()>streamed.size()) std::cout << partial.substr(streamed.size()) << std::flush;

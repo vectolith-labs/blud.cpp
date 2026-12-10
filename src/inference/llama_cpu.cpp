@@ -288,6 +288,6 @@ Result<GenerationResponse> LlamaCpuProvider::generate(const GenerationRequest& r
  auto decoded=tokenizer_.decode(generated);
  if(!decoded) return Result<GenerationResponse>::failure(decoded.error().code,decoded.error().message);
  auto parsed=parse_tool_output(decoded.value());
- return Result<GenerationResponse>::success({std::move(parsed.text),std::move(parsed.tool_calls),true});
+ return Result<GenerationResponse>::success({std::move(parsed.text),std::move(parsed.tool_calls),true,generated.size()});
 }
 } // namespace blud::inference

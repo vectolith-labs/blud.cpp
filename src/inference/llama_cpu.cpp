@@ -159,16 +159,25 @@ Result<std::vector<float>> LlamaCpuProvider::forward(std::int32_t token,std::siz
   if(!qr||!kr) return Result<std::vector<float>>::failure("inference_rope","Rotary embedding failed");
   memory.keys.insert(memory.keys.end(),k.value().begin(),k.value().end());
   memory.values.insert(memory.values.end(),v.value().begin(),v.value().end());
+  if(config_.sliding_window>0) {
+   const auto cached_tokens=memory.keys.size()/kv_dim;
+   if(cached_tokens>config_.sliding_window) {
+    const auto remove_tokens=cached_tokens-config_.sliding_window;
+    const auto remove_values=remove_tokens*kv_dim;
+    memory.keys.erase(memory.keys.begin(),memory.keys.begin()+static_cast<std::ptrdiff_t>(remove_values));
+    memory.values.erase(memory.values.begin(),memory.values.begin()+static_cast<std::ptrdiff_t>(remove_values));
+    memory.first_position+=remove_tokens;
+   }
+  }
   std::vector<float> attended(dim,0.0f);
-  const auto first_key=config_.sliding_window>0&&position+1>config_.sliding_window
-   ?position+1-config_.sliding_window:0;
+  const auto first_key=memory.first_position;
   std::vector<float> scores(position+1-first_key);
   const auto group=config_.attention_head_count/kv_heads;
   const float scale=1.0f/std::sqrt(static_cast<float>(head_dim));
   for(std::size_t head=0;head<config_.attention_head_count;++head) {
    const auto kv_head=head/group;
    for(std::size_t t=first_key;t<=position;++t) {
-    const auto* key=memory.keys.data()+t*kv_dim+kv_head*head_dim;
+    const auto* key=memory.keys.data()+(t-memory.first_position)*kv_dim+kv_head*head_dim;
     double dot=0.0;
     for(std::size_t d=0;d<head_dim;++d) dot+=static_cast<double>(q.value()[head*head_dim+d])*key[d];
     scores[t-first_key]=static_cast<float>(dot)*scale;
@@ -176,7 +185,7 @@ Result<std::vector<float>> LlamaCpuProvider::forward(std::int32_t token,std::siz
    auto normalized_scores=CpuKernels::softmax(scores);
    if(!normalized_scores) return Result<std::vector<float>>::failure(normalized_scores.error().code,normalized_scores.error().message);
    for(std::size_t t=first_key;t<=position;++t) {
-    const auto* value=memory.values.data()+t*kv_dim+kv_head*head_dim;
+    const auto* value=memory.values.data()+(t-memory.first_position)*kv_dim+kv_head*head_dim;
     for(std::size_t d=0;d<head_dim;++d) attended[head*head_dim+d]+=scores[t-first_key]*value[d];
    }
   }

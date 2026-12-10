@@ -74,11 +74,32 @@ int main(int argc,char** argv) {
    "Once upon a time, there was a little girl named Lily.",{}, {}, {}});
   request.max_tokens=24;
   request.temperature=0.0;
+  std::size_t partial_count=0;
+  std::string last_partial;
+  request.on_partial=[&](std::string_view text) { ++partial_count; last_partial=std::string(text); };
   auto generated=provider.value()->generate(request);
   if(!generated||generated.value().text.empty()) {
    if(!generated) std::cerr<<"real checkpoint generation failed: "<<generated.error().code<<": "<<generated.error().message<<"\n";
    else std::cerr<<"real checkpoint produced no text for the integration prompt\n";
    return 1;
+  }
+  if(partial_count==0||last_partial!=generated.value().text) {
+   std::cerr<<"streaming callback did not deliver the final cumulative text\\n";
+   return 1;
+  }
+  if(arg==1) {
+   blud::GenerationRequest cancel_request;
+   cancel_request.messages=request.messages;
+   cancel_request.max_tokens=24;
+   cancel_request.temperature=0.0;
+   std::size_t emitted=0;
+   cancel_request.cancelled=[&] { return emitted>0; };
+   cancel_request.on_partial=[&](std::string_view) { ++emitted; };
+   auto cancelled=provider.value()->generate(cancel_request);
+   if(cancelled||cancelled.error().code!="generation_cancelled"||emitted==0) {
+    std::cerr<<"generation cancellation was not honored inside decoding\\n";
+    return 1;
+   }
   }
   std::cout<<"model="<<model_path.filename().string()
            <<" embedding="<<config.embedding_length

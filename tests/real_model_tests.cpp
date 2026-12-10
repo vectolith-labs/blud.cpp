@@ -24,17 +24,22 @@ int main(int argc,char** argv) {
    std::cerr<<"real GGUF parse failed: "<<gguf.error().code<<": "<<gguf.error().message<<"\n";
    return 1;
   }
-  const auto metadata_number=[&](const char* key)->std::uint64_t {
+  const auto architecture_entry=gguf.value().metadata().find("general.architecture");
+  const auto architecture=architecture_entry!=gguf.value().metadata().end()&&
+   std::get_if<std::string>(&architecture_entry->second)?
+   *std::get_if<std::string>(&architecture_entry->second):std::string{};
+  const auto metadata_number=[&](const char* suffix)->std::uint64_t {
+   const auto key=architecture+"."+suffix;
    const auto found=gguf.value().metadata().find(key);
    if(found==gguf.value().metadata().end()) return 0;
    if(const auto* value=std::get_if<std::uint64_t>(&found->second)) return *value;
    if(const auto* value=std::get_if<std::int64_t>(&found->second);value&&*value>0) return static_cast<std::uint64_t>(*value);
    return 0;
   };
-  const auto dimension=metadata_number("llama.embedding_length");
-  const auto layers=metadata_number("llama.block_count");
-  const auto feed_forward=metadata_number("llama.feed_forward_length");
-  const auto heads=metadata_number("llama.attention.head_count");
+  const auto dimension=metadata_number("embedding_length");
+  const auto layers=metadata_number("block_count");
+  const auto feed_forward=metadata_number("feed_forward_length");
+  const auto heads=metadata_number("attention.head_count");
   const auto* vocabulary=gguf.value().array("tokenizer.ggml.tokens");
   const auto* matrix=gguf.value().tensor("blk.0.attn_q.weight");
   if(dimension==0||layers==0||feed_forward==0||heads==0||!vocabulary||

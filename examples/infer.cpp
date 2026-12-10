@@ -1,5 +1,6 @@
 #include <blud/inference/llama_cpu.hpp>
 #include <charconv>
+#include <cerrno>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>

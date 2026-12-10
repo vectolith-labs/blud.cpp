@@ -2,7 +2,9 @@
 #include "blud/agent.hpp"
 #include "blud/cancellation.hpp"
 #include "blud/result.hpp"
+#include <functional>
 #include <memory>
+#include <string_view>
 #include <string>
 namespace blud {
 struct RuntimeConfig {
@@ -19,7 +21,8 @@ public:
     void stop() noexcept;
     Result<void> set_agent(std::shared_ptr<Agent> agent);
     Result<AgentResponse> run(const std::string& session_id, const std::string& input,
-                              const CancellationToken& cancellation = {});
+                              const CancellationToken& cancellation = {},
+                              std::function<void(std::string_view)> on_partial = {});
 private:
     RuntimeConfig config_;
     RuntimeState state_{RuntimeState::stopped};

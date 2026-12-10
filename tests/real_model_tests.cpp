@@ -1,5 +1,5 @@
 #include <blud/inference/gguf.hpp>
-#include <blud/inference/llama_cpu.hpp>
+#include <blud/inference/cpu_inference.hpp>
 #include <cassert>
 #include <cmath>
 #include <filesystem>
@@ -39,7 +39,7 @@ int main(int argc,char** argv) {
   const auto* matrix=gguf.value().tensor("blk.0.attn_q.weight");
   if(dimension==0||layers==0||feed_forward==0||heads==0||!vocabulary||
      !matrix||matrix->dimensions.size()!=2||matrix->dimensions[0]!=dimension||matrix->dimensions[1]!=dimension) {
-   std::cerr<<"real checkpoint has invalid Llama dimensions or attention projection shape\n";
+   std::cerr<<"real checkpoint has invalid model dimensions or attention projection shape\n";
    return 1;
   }
   auto tokenizer=blud::inference::SentencePieceTokenizer::from_gguf(gguf.value());
@@ -87,7 +87,7 @@ int main(int argc,char** argv) {
     return 1;
    }
 
-  auto provider=blud::inference::LlamaCpuProvider::load(model_path);
+  auto provider=blud::inference::BludCpuProvider::load(model_path);
   if(!provider) {
    std::cerr<<"real model load failed: "<<provider.error().code<<": "<<provider.error().message<<"\n";
    return 1;

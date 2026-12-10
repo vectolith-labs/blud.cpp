@@ -28,8 +28,8 @@ public:
 private:
     void skip_space() {
         while (position_ < input_.size() &&
-               (input_[position_] == ' ' || input_[position_] == '\\n' ||
-                input_[position_] == '\\r' || input_[position_] == '\\t')) ++position_;
+               (input_[position_] == ' ' || input_[position_] == '\n' ||
+                input_[position_] == '\r' || input_[position_] == '\t')) ++position_;
     }
     bool consume(char expected) {
         if (position_ >= input_.size() || input_[position_] != expected) return false;
@@ -42,14 +42,14 @@ private:
             const auto ch = static_cast<unsigned char>(input_[position_++]);
             if (ch == '"') return true;
             if (ch < 0x20) return false;
-            if (ch == '\\\\') {
+            if (ch == '\\') {
                 if (position_ >= input_.size()) return false;
                 const char escaped = input_[position_++];
                 if (escaped == 'u') {
                     for (int i = 0; i < 4; ++i) {
                         if (position_ >= input_.size() || !std::isxdigit(static_cast<unsigned char>(input_[position_++]))) return false;
                     }
-                } else if (escaped != '"' && escaped != '\\\\' && escaped != '/' &&
+                } else if (escaped != '"' && escaped != '\\' && escaped != '/' &&
                            escaped != 'b' && escaped != 'f' && escaped != 'n' &&
                            escaped != 'r' && escaped != 't') return false;
             }

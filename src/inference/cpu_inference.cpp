@@ -69,8 +69,8 @@ Result<std::shared_ptr<BludCpuProvider>> BludCpuProvider::load(
 }
 Result<void> BludCpuProvider::initialize(const GgufFile& model,SamplingConfig sampling) {
  architecture_=string_value(model,"general.architecture");
- if(architecture_!="llama"&&architecture_!="mistral"&&architecture_!="qwen2"&&architecture_!="qwen3")
-  return Result<void>::failure("model_architecture_unsupported","This native backend supports GGUF Llama, Mistral, Qwen2, and Qwen3 architectures");
+ if(architecture_.empty())
+  return Result<void>::failure("model_architecture_missing","GGUF does not declare general.architecture");
  const auto hardware_threads=std::thread::hardware_concurrency();
  config_.thread_count=sampling.cpu_threads==0
      ? (hardware_threads==0?1:hardware_threads)
@@ -120,11 +120,13 @@ Result<void> BludCpuProvider::initialize(const GgufFile& model,SamplingConfig sa
    return require_matrix(model,target,input,output);
   };
   auto result=load_norm("attn_norm.weight",layer.attention_norm); if(!result) return result;
-  if(architecture_=="qwen3") {
-   auto q_norm=require_tensor(model,layer_name(i,"attn_q_norm.weight"),{head_dim});
+  const auto query_norm_name=layer_name(i,"attn_q_norm.weight");
+  const auto key_norm_name=layer_name(i,"attn_k_norm.weight");
+  if(model.tensor(query_norm_name)||model.tensor(key_norm_name)) {
+   auto q_norm=require_tensor(model,query_norm_name,{head_dim});
    if(!q_norm) return Result<void>::failure(q_norm.error().code,q_norm.error().message);
    layer.query_norm=q_norm.take_value();
-   auto k_norm=require_tensor(model,layer_name(i,"attn_k_norm.weight"),{head_dim});
+   auto k_norm=require_tensor(model,key_norm_name,{head_dim});
    if(!k_norm) return Result<void>::failure(k_norm.error().code,k_norm.error().message);
    layer.key_norm=k_norm.take_value();
   }

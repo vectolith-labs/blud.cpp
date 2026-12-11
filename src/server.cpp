@@ -285,6 +285,8 @@ void handle_connection(int fd, const ServerConfig& config) {
 
 void usage() { std::cerr << "usage: blud-server -m model.gguf [--host 127.0.0.1] [--port 8080] [-c 2048] [--threads N]\n"; }
 
+} // namespace
+
 int main(int argc, char** argv) {
     ServerConfig config;
     for (int i = 1; i < argc; ++i) { const std::string arg = argv[i]; auto next = [&](const char* name) -> std::optional<std::string> { if (i + 1 >= argc) { std::cerr << name << " needs a value\n"; return std::nullopt; } return std::string(argv[++i]); }; if (arg == "-m" || arg == "--model") { auto value = next("-m"); if (!value) return 2; config.model = *value; } else if (arg == "--host") { auto value = next("--host"); if (!value) return 2; config.host = *value; } else if (arg == "--port") { auto value = next("--port"); if (!value) return 2; config.port = static_cast<std::uint16_t>(std::stoul(*value)); } else if (arg == "-c") { auto value = next("-c"); if (!value) return 2; config.context = std::stoull(*value); } else if (arg == "--threads") { auto value = next("--threads"); if (!value) return 2; config.threads = std::stoull(*value); } else if (arg == "-h" || arg == "--help") { usage(); return 0; } else { std::cerr << "unknown option: " << arg << "\n"; usage(); return 2; } }

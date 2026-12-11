@@ -19,7 +19,7 @@ On multi-configuration generators such as Visual Studio, executables are under `
 
 ## Run a local model
 
-`blud_infer` accepts a GGUF model path followed by the prompt. It supports Llama, Mistral, Qwen2, and Qwen3 GGUF architectures with the native CPU backend.
+`blud_infer` accepts a GGUF model path followed by the prompt. It uses a tensor-driven generic decoder path for Llama-like GGUF architectures, including Llama, Mistral, Qwen2, and Qwen3.
 
 Linux/macOS:
 
@@ -79,7 +79,7 @@ The default test suite covers runtime contracts, GGUF-independent kernels, sampl
 ## Current limitations
 
 - CPU inference only; GPU backends and SIMD acceleration are not included yet.
-- Supported model architectures are Llama, Mistral, Qwen2, and Qwen3; other GGUF architectures still require dedicated graph support.
+- The generic decoder path requires the standard decoder tensor layout; vision/multimodal, MoE, recurrent, encoder-only, and other distinct graphs require dedicated operators.
 - The CLI is a local one-shot process; an HTTP server, chat session loop, and model download manager are not included.
 - Template support covers common Mistral, ChatML, and Llama 3 forms; arbitrary Jinja templates are not interpreted.
 - The implementation remains under active development and should be benchmarked for the target model before production use.

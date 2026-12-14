@@ -1,0 +1,14 @@
+name: probe-selfhosted
+on:
+  push:
+    branches: [ci/probe-selfhosted]
+  workflow_dispatch:
+jobs:
+  probe:
+    runs-on: [self-hosted, linux, x64]
+    steps:
+      - name: Identify host
+        run: |
+          . /etc/os-release
+          echo "runner=$RUNNER_NAME host=$PRETTY_NAME"
+          uname -a

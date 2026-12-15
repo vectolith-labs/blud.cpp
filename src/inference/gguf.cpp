@@ -606,19 +606,21 @@ Result<std::vector<float>> GgufFile::tensor_matvec(const std::string& name,std::
  }
  const auto workers=std::min<std::size_t>({thread_count,rows,8});
  if(workers<=1) worker(0,rows);
- else {
-  try {
-   std::vector<std::jthread> threads;
-   threads.reserve(workers);
-   for(std::size_t index=0;index<workers;++index) {
-    const auto first=rows*index/workers;
-    const auto last=rows*(index+1)/workers;
-    threads.emplace_back(worker,first,last);
-   }
-  } catch(const std::exception& error) {
-   return Result<std::vector<float>>::failure("tensor_thread_start_failed",error.what());
-  }
- }
+     else {
+      std::vector<std::thread> threads;
+      threads.reserve(workers);
+      try {
+       for(std::size_t index=0;index<workers;++index) {
+        const auto first=rows*index/workers;
+        const auto last=rows*(index+1)/workers;
+        threads.emplace_back(worker,first,last);
+       }
+      } catch(const std::exception& error) {
+       for(auto& thread:threads) if(thread.joinable()) thread.join();
+       return Result<std::vector<float>>::failure("tensor_thread_start_failed",error.what());
+      }
+      for(auto& thread:threads) thread.join();
+     }
  return Result<std::vector<float>>::success(std::move(output));
 }
 Result<std::vector<float>> GgufFile::tensor_f32(const std::string& name) const {
